@@ -1,7 +1,9 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.DeviceSession
+import io.github.extrbxy.soundbridge.device.EqualizerState
 import io.github.extrbxy.soundbridge.device.UnsupportedDeviceException
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import java.io.EOFException
@@ -12,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One MDR session, confined to its caller's dispatcher. The monitor owns reads. */
 internal class Xm6Session(private val transport: ByteTransport) : DeviceSession {
@@ -21,6 +24,9 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private var pending: Exchange? = null
     private var current: NcAsm? = null
     private var initialized = false
+    private var equalizerProfile: Xm6Equalizer.Capability? = null
+
+    override val ambientSettings: AmbientSettings? get() = current?.settings
 
     override suspend fun monitor(onMode: (AmbientMode?) -> Unit) {
         val decoder = MdrFrameDecoder()
@@ -48,11 +54,11 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
             throw UnsupportedDeviceException()
         }
 
-        val functions = request(byteArrayOf(0x06, 0x00), 0x07)
-        if (functions.size < 3 || functions.size != 3 + 2 * functions[2].unsigned()) {
+        val capabilities = request(byteArrayOf(0x06, 0x00), 0x07)
+        if (capabilities.size < 3 || capabilities.size != 3 + 2 * capabilities[2].unsigned()) {
             throw UnsupportedDeviceException()
         }
-        if ((3 until functions.size step 2).none { functions[it].unsigned() == 0x6d }) {
+        if ((3 until capabilities.size step 2).none { capabilities[it].unsigned() == 0x6d }) {
             throw UnsupportedDeviceException()
         }
 
@@ -70,6 +76,53 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     }
 
     override suspend fun readMode(): AmbientMode = readSettledMode().mode
+
+    override suspend fun setAmbientSettings(
+        expected: AmbientSettings,
+        desired: AmbientSettings
+    ): AmbientMode {
+        check(initialized)
+        val before = readSettledMode()
+        val command = before.writeSettings(expected, desired) ?: return before.mode
+        exchange(command, responseCommand = null)
+        return readSettledMode().mode
+    }
+
+    override suspend fun readEqualizer(): EqualizerState? {
+        check(initialized)
+        // A verified, non-mutating EQ capability reply gates any writes on this XM6 session.
+        val profile = equalizerProfile ?: run {
+            val reply = exchange(
+                equalizerQuery(Xm6Equalizer.GET_CAPABILITY),
+                Xm6Equalizer.RET_CAPABILITY,
+                optionalReply = true
+            ) ?: return null
+            Xm6Equalizer.capability(reply)?.also { equalizerProfile = it } ?: return null
+        }
+        return Xm6Equalizer.reading(
+            request(equalizerQuery(Xm6Equalizer.GET), Xm6Equalizer.RET),
+            profile
+        )
+    }
+
+    override suspend fun setEqualizer(preset: Int, bands: List<Int>?): EqualizerState? {
+        val before = readEqualizer() ?: return null
+        val command = Xm6Equalizer.write(before, preset, bands) ?: return before
+        if (preset == before.preset && (bands == null || bands == before.bands)) return before
+        exchange(command, responseCommand = null)
+        // The headset may still be applying a curve after the transport ACK.
+        var actual: EqualizerState? = null
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(150)
+            val read = readEqualizer() ?: return null
+            if (read.preset == preset && (bands == null || read.bands == bands)) return read
+            actual = read
+        }
+        return actual
+    }
+
+    private fun equalizerQuery(command: Int): ByteArray =
+        byteArrayOf(command.toByte(), Xm6Equalizer.INQUIRY.toByte())
 
     override fun close() = transport.close()
 
@@ -120,16 +173,24 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private suspend fun request(payload: ByteArray, responseCommand: Int): ByteArray =
         requireNotNull(exchange(payload, responseCommand))
 
-    private suspend fun exchange(payload: ByteArray, responseCommand: Int?): ByteArray? {
+    private suspend fun exchange(
+        payload: ByteArray,
+        responseCommand: Int?,
+        optionalReply: Boolean = false
+    ): ByteArray? {
         check(pending == null)
         val exchange = Exchange(sendSequence xor 1, responseCommand, payload[1].unsigned())
         pending = exchange
         try {
-            return withTimeout(2_000) {
+            withTimeout(2_000) {
                 send(MdrFrame(TABLE_1, sendSequence, payload))
                 exchange.ack.await()
-                sendSequence = exchange.ackSequence
-                if (responseCommand == null) null else exchange.response.await()
+            }
+            sendSequence = exchange.ackSequence
+            return when {
+                responseCommand == null -> null
+                optionalReply -> withTimeoutOrNull(1_200) { exchange.response.await() }
+                else -> withTimeout(2_000) { exchange.response.await() }
             }
         } finally {
             pending = null

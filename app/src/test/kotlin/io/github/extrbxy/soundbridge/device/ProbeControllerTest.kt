@@ -125,9 +125,36 @@ class ProbeControllerTest {
         assertNull(controller.state.value.mode)
     }
 
+    @Test
+    fun `settings share the command queue with tiles and clear when the session closes`() =
+        runTest {
+            val session = FakeSession()
+            val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+            controller.setSurfaceVisible(screen, true)
+            runCurrent()
+
+            controller.loadSettings()
+            controller.changeMode()
+            runCurrent()
+            assertTrue(controller.state.value.settingsPending)
+            assertTrue(session.targets.isEmpty())
+            val eq = EqualizerState(0, List(10) { 6 }, listOf(0, 0xa0), List(10) { it }, 12, 0xa0)
+            session.settings.complete(eq)
+            runCurrent()
+            assertEquals(eq, controller.state.value.equalizer)
+            assertFalse(controller.state.value.pending)
+
+            controller.setSurfaceVisible(screen, false)
+            runCurrent()
+            assertNull(controller.state.value.equalizer)
+            assertTrue(session.closed)
+        }
+
     private class FakeSession : DeviceSession {
         val targets = mutableListOf<AmbientMode>()
         val result = CompletableDeferred<AmbientMode>()
+        val settings = CompletableDeferred<EqualizerState?>()
+        override suspend fun readEqualizer(): EqualizerState? = settings.await()
         var reads = 0
         var closed = false
 

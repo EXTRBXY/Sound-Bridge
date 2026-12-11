@@ -1,6 +1,8 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.AmbientSensitivity
+import io.github.extrbxy.soundbridge.device.AmbientSettings
 
 internal const val NC_ASM_GET = 0x66
 internal const val NC_ASM_RET = 0x67
@@ -17,6 +19,46 @@ internal class NcAsm private constructor(private val payload: ByteArray) {
             payload[4] == 0.toByte() -> AmbientMode.NOISE_CANCELLING
             else -> AmbientMode.AMBIENT_SOUND
         }
+
+    val settings: AmbientSettings?
+        get() {
+            val level = payload[6].unsigned()
+            val focus = payload[5].unsigned()
+            val automatic = payload[7].unsigned()
+            val sensitivity = AmbientSensitivity.entries.getOrNull(payload[8].unsigned())
+            if (level !in 0..20 || focus !in 0..1 || automatic !in 0..1 || sensitivity == null) {
+                return null
+            }
+            return AmbientSettings(level, focus == 1, automatic == 1, sensitivity)
+        }
+
+    fun writeSettings(expected: AmbientSettings, desired: AmbientSettings): ByteArray? {
+        val latest = settings ?: return null
+        if (mode != AmbientMode.AMBIENT_SOUND || expected == desired) return null
+        val levelChanged = desired.level != expected.level
+        val auto = if (desired.automatic !=
+            expected.automatic
+        ) {
+            desired.automatic
+        } else {
+            latest.automatic
+        }
+        if (levelChanged && (desired.level !in 1..20 || auto)) return null
+        val sensitivityChanged = desired.sensitivity != expected.sensitivity
+        if (sensitivityChanged && !auto) return null
+        return payload.copyOf().apply {
+            this[0] = NC_ASM_SET.toByte()
+            this[2] = 1
+            if (desired.voiceFocus !=
+                expected.voiceFocus
+            ) {
+                this[5] = if (desired.voiceFocus) 1 else 0
+            }
+            if (levelChanged) this[6] = desired.level.toByte()
+            if (desired.automatic != expected.automatic) this[7] = if (auto) 1 else 0
+            if (sensitivityChanged) this[8] = desired.sensitivity.ordinal.toByte()
+        }
+    }
 
     fun writeMode(target: AmbientMode): ByteArray = payload.copyOf().apply {
         this[0] = NC_ASM_SET.toByte()

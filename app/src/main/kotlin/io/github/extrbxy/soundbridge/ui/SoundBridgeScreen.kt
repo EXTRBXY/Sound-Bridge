@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.ControlStatus
 import io.github.extrbxy.soundbridge.device.DeviceTarget
 import io.github.extrbxy.soundbridge.device.Pause
@@ -71,10 +73,20 @@ internal fun SoundBridgeScreen(
     onAddCycleTile: () -> Unit,
     onAddPickerTile: () -> Unit,
     onOpenSony: () -> Unit,
+    onLoadSettings: () -> Unit,
+    onApplyAmbient: (AmbientSettings) -> Unit,
+    onApplyPreset: (Int) -> Unit,
+    onApplyBands: (Int, List<Int>) -> Unit,
     versionSection: @Composable () -> Unit
 ) {
     var showTiles by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showTiles) { showTiles = false }
+    var showAudio by rememberSaveable { mutableStateOf(false) }
+    val screenScroll = rememberScrollState()
+    LaunchedEffect(showTiles, showAudio) { screenScroll.scrollTo(0) }
+    BackHandler(enabled = showTiles || showAudio) {
+        showTiles = false
+        showAudio = false
+    }
     SoundBridgeTheme {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -83,7 +95,7 @@ internal fun SoundBridgeScreen(
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
                 Column(
                     Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                        .verticalScroll(rememberScrollState()).padding(20.dp),
+                        .verticalScroll(screenScroll).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
                     if (showTiles) {
@@ -93,10 +105,32 @@ internal fun SoundBridgeScreen(
                             onAddCycleTile,
                             onAddPickerTile
                         )
+                    } else if (showAudio) {
+                        HeadphoneSettings(
+                            state = state,
+                            onBack = { showAudio = false },
+                            onLoad = onLoadSettings,
+                            onEnableAmbient = { onMode(AmbientMode.AMBIENT_SOUND) },
+                            onApplyAmbient = onApplyAmbient,
+                            onApplyPreset = onApplyPreset,
+                            onApplyBands = onApplyBands
+                        )
                     } else {
                         ScreenTitle()
                         DeviceCard(state, openingSony, onChooseDevice, onConnect, onDisconnect)
                         ModeControls(state, openingSony, onMode)
+                        Card(onClick = { showAudio = true }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text(
+                                    stringResource(R.string.headphone_settings_title),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    stringResource(R.string.headphone_settings_summary),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
                         Card(onClick = { showTiles = true }, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text(
@@ -220,7 +254,7 @@ private fun ConnectionFeedback(state: ProbeState) {
 @Composable
 private fun ModeControls(state: ProbeState, openingSony: Boolean, onMode: (AmbientMode) -> Unit) {
     val ready = state.status == ControlStatus.READY
-    val enabled = ready && !state.pending && !openingSony
+    val enabled = ready && !state.pending && !state.settingsPending && !openingSony
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(R.string.mode_picker_title),

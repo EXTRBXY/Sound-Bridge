@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.extrbxy.soundbridge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.1"
+        versionCode = 6
+        versionName = "0.1.2"
     }
 
     if (releaseStoreFile != null) {
@@ -29,6 +29,13 @@ android {
             keyAlias = releaseKeyAlias
             storeType = "PKCS12"
             keyPassword = releaseStorePassword
+        }
+    }
+
+    if (providers.gradleProperty("soundBridgePreview").orNull == "true") {
+        buildTypes.named("debug") {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
         }
     }
 

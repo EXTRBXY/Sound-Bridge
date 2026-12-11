@@ -24,6 +24,17 @@ interface DeviceSession : Closeable {
     suspend fun readMode(): AmbientMode
 
     suspend fun setMode(target: AmbientMode): AmbientMode
+
+    val ambientSettings: AmbientSettings? get() = null
+
+    suspend fun setAmbientSettings(
+        expected: AmbientSettings,
+        desired: AmbientSettings
+    ): AmbientMode = readMode()
+
+    suspend fun readEqualizer(): EqualizerState? = null
+
+    suspend fun setEqualizer(preset: Int, bands: List<Int>?): EqualizerState? = null
 }
 
 class UnsupportedDeviceException : IOException()

@@ -99,6 +99,10 @@ class ProbeActivity : ComponentActivity() {
                     addTile(ModePickerTileService::class.java, R.string.mode_picker_tile_label)
                 },
                 onOpenSony = ::handOffToSony,
+                onLoadSettings = controller::loadSettings,
+                onApplyAmbient = controller::setAmbientSettings,
+                onApplyPreset = controller::setEqualizerPreset,
+                onApplyBands = controller::setEqualizerBands,
                 versionSection = {
                     if (BuildConfig.DEBUG) {
                         VersionLabel()

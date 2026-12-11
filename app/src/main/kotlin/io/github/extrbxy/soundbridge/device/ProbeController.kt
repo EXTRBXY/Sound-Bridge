@@ -38,7 +38,11 @@ data class ProbeState(
     val mode: AmbientMode? = null,
     val pending: Boolean = false,
     val issue: ProbeIssue? = null,
-    val lastSwitchMillis: Long? = null
+    val lastSwitchMillis: Long? = null,
+    val ambientSettings: AmbientSettings? = null,
+    val equalizer: EqualizerState? = null,
+    val settingsPending: Boolean = false,
+    val settingsIssue: SettingsIssue? = null
 )
 
 /** Called on the scope's dispatcher by both Android entry points. */
@@ -112,15 +116,54 @@ class ProbeController(
         refreshAccess()
         val current = state.value
         if (current.selection.pause != Pause.NONE || current.pending) return
-        val request = ModeRequest(target, TimeSource.Monotonic.markNow())
-        val connection = active
-        if (connection == null) {
-            startSession(request)
-        } else {
-            _state.value = current.copy(pending = true, issue = null, lastSwitchMillis = null)
-            if (connection.requests.trySend(request).isFailure) _state.value = current
+        enqueue(Command.Mode(target, TimeSource.Monotonic.markNow()))
+    }
+
+    fun loadSettings() = enqueue(Command.LoadSettings)
+
+    fun setAmbientSettings(desired: AmbientSettings) {
+        val current = state.value
+        val expected = current.ambientSettings ?: return
+        if (current.mode == AmbientMode.AMBIENT_SOUND && desired != expected) {
+            enqueue(Command.Ambient(expected, desired))
         }
     }
+
+    fun setEqualizerPreset(preset: Int) {
+        val current = state.value.equalizer ?: return
+        if (preset in current.supportedPresets && preset != current.preset) {
+            enqueue(Command.Equalizer(preset, null))
+        }
+    }
+
+    fun setEqualizerBands(preset: Int, bands: List<Int>) {
+        val current = state.value.equalizer ?: return
+        if (preset in current.supportedPresets && bands.size == current.frequencies.size &&
+            bands.all { it in 0..current.maxLevel }
+        ) {
+            enqueue(Command.Equalizer(preset, bands.toList()))
+        }
+    }
+
+    private fun enqueue(command: Command) {
+        refreshAccess()
+        val current = state.value
+        if (current.selection.pause != Pause.NONE || current.pending) return
+        val connection = active
+        if (connection == null) {
+            startSession(command)
+        } else {
+            _state.value = pendingState(current, command)
+            if (connection.requests.trySend(command).isFailure) _state.value = current
+        }
+    }
+
+    private fun pendingState(current: ProbeState, command: Command): ProbeState =
+        if (command is Command.Mode) {
+            current.copy(pending = true, issue = null, lastSwitchMillis = null)
+        } else {
+            current.copy(pending = true, issue = null, settingsPending = true, settingsIssue = null)
+        }
 
     private fun updateVisibility(visible: Boolean) {
         if (visible) {
@@ -139,7 +182,12 @@ class ProbeController(
         if (visibleSurfaces.isNotEmpty()) return
         if (state.value.pending || active == null) return
         stopSession()
-        _state.value = state.value.copy(status = ControlStatus.IDLE, mode = null)
+        _state.value = state.value.copy(
+            status = ControlStatus.IDLE,
+            mode = null,
+            ambientSettings = null,
+            equalizer = null
+        )
     }
 
     private fun updateSelection(selection: ProbeSelection) {
@@ -147,7 +195,7 @@ class ProbeController(
         _state.value = ProbeState(selection)
     }
 
-    private fun startSession(firstRequest: ModeRequest?) {
+    private fun startSession(firstRequest: Command?) {
         val selection = state.value.selection
         val target = selection.target ?: return
         if (active != null || selection.pause != Pause.NONE) return
@@ -158,8 +206,9 @@ class ProbeController(
 
         val connection = Connection()
         active = connection
+        val connecting = ProbeState(selection, status = ControlStatus.CONNECTING)
         _state.value =
-            ProbeState(selection, status = ControlStatus.CONNECTING, pending = firstRequest != null)
+            if (firstRequest == null) connecting else pendingState(connecting, firstRequest)
         connection.job = scope.launch(start = CoroutineStart.LAZY) {
             sessionLease.withLock { runSession(connection, target) }
         }
@@ -175,16 +224,27 @@ class ProbeController(
                         session.monitor { mode ->
                             val snapshot = state.value
                             if (active === connection && snapshot.status == ControlStatus.READY) {
-                                _state.value = snapshot.copy(mode = mode)
+                                _state.value =
+                                    snapshot.copy(
+                                        mode = mode,
+                                        ambientSettings = session.ambientSettings
+                                    )
                             }
                         }
                         throw IOException("Session monitor ended")
                     }
                     val mode = session.synchronize()
                     if (active !== connection) return@coroutineScope
-                    _state.value = state.value.copy(status = ControlStatus.READY, mode = mode)
+                    _state.value = state.value.copy(
+                        status = ControlStatus.READY,
+                        mode = mode,
+                        ambientSettings = session.ambientSettings
+                    )
                     for (request in connection.requests) {
-                        applyMode(connection, session, request)
+                        when (request) {
+                            is Command.Mode -> applyMode(connection, session, request)
+                            else -> applySettings(connection, session, request)
+                        }
                     }
                 }
             }
@@ -205,13 +265,14 @@ class ProbeController(
     private suspend fun applyMode(
         connection: Connection,
         session: DeviceSession,
-        request: ModeRequest
+        request: Command.Mode
     ) {
         val target = request.target ?: (state.value.mode ?: session.readMode()).next()
         val actual = session.setMode(target)
         if (active !== connection) return
         _state.value = state.value.copy(
             mode = actual,
+            ambientSettings = session.ambientSettings,
             pending = false,
             issue = if (actual == target) null else ProbeIssue.MODE_REJECTED,
             lastSwitchMillis = request.started.elapsedNow().inWholeMilliseconds
@@ -219,10 +280,78 @@ class ProbeController(
         releaseIfIdle()
     }
 
+    private suspend fun applySettings(
+        connection: Connection,
+        session: DeviceSession,
+        command: Command
+    ) {
+        var mode = state.value.mode
+        var equalizer = state.value.equalizer
+        val result = when (command) {
+            Command.LoadSettings -> {
+                equalizer = session.readEqualizer()
+                if (equalizer == null) SettingsIssue.UNAVAILABLE else null
+            }
+
+            is Command.Ambient -> {
+                mode = session.setAmbientSettings(command.expected, command.desired)
+                if (mode != AmbientMode.AMBIENT_SOUND ||
+                    !confirmsAmbient(command, session.ambientSettings)
+                ) {
+                    SettingsIssue.REJECTED
+                } else {
+                    null
+                }
+            }
+
+            is Command.Equalizer -> {
+                equalizer = session.setEqualizer(command.preset, command.bands)
+                when {
+                    equalizer == null -> SettingsIssue.UNAVAILABLE
+
+                    equalizer.preset != command.preset ||
+                        (command.bands != null && equalizer.bands != command.bands) ->
+                        SettingsIssue.REJECTED
+
+                    else -> null
+                }
+            }
+
+            is Command.Mode -> error("Mode handled separately")
+        }
+        if (active !== connection) return
+        _state.value = state.value.copy(
+            mode = mode,
+            ambientSettings = session.ambientSettings,
+            equalizer = equalizer,
+            pending = false,
+            settingsPending = false,
+            settingsIssue = result
+        )
+        releaseIfIdle()
+    }
+
+    private fun confirmsAmbient(command: Command.Ambient, actual: AmbientSettings?): Boolean {
+        if (actual == null) return false
+        val (expected, desired) = command
+        val levelMatches = expected.level == desired.level || desired.level == actual.level
+        val focusMatches = expected.voiceFocus == desired.voiceFocus ||
+            desired.voiceFocus == actual.voiceFocus
+        val autoMatches = expected.automatic == desired.automatic ||
+            desired.automatic == actual.automatic
+        val sensitivityMatches = expected.sensitivity == desired.sensitivity ||
+            desired.sensitivity == actual.sensitivity
+        return levelMatches && focusMatches && autoMatches && sensitivityMatches
+    }
+
     private fun fail(connection: Connection, issue: ProbeIssue) {
         if (active === connection) {
-            _state.value =
-                ProbeState(state.value.selection, status = ControlStatus.FAILED, issue = issue)
+            _state.value = ProbeState(
+                state.value.selection,
+                status = ControlStatus.FAILED,
+                issue = issue,
+                settingsIssue = if (state.value.settingsPending) SettingsIssue.FAILED else null
+            )
         }
     }
 
@@ -234,9 +363,17 @@ class ProbeController(
     }
 
     private class Connection {
-        val requests = Channel<ModeRequest>(capacity = 1)
+        val requests = Channel<Command>(capacity = 1)
         lateinit var job: Job
     }
 
-    private data class ModeRequest(val target: AmbientMode?, val started: TimeMark)
+    private sealed interface Command {
+        data class Mode(val target: AmbientMode?, val started: TimeMark) : Command
+
+        data object LoadSettings : Command
+
+        data class Ambient(val expected: AmbientSettings, val desired: AmbientSettings) : Command
+
+        data class Equalizer(val preset: Int, val bands: List<Int>?) : Command
+    }
 }

@@ -57,6 +57,37 @@ class Xm6SessionTest {
         assertEquals(2, headset.modeReads)
     }
 
+    @Test
+    fun `EQ ACK is not treated as confirmation and subsequent writes are read back`() = runTest {
+        val headset = ScriptedHeadset()
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        assertEquals(0, session.readEqualizer()?.preset)
+
+        val target = List(10) { 7 }
+        assertEquals(0, session.setEqualizer(0xa0, target)?.preset)
+        assertEquals(5, headset.equalizerReads)
+
+        headset.applyEqualizer = true
+        val confirmed = session.setEqualizer(0xa0, target)
+        assertEquals(0xa0, confirmed?.preset)
+        assertEquals(target, confirmed?.bands)
+        assertEquals(7, headset.equalizerReads)
+    }
+
+    @Test
+    fun `acknowledged but unavailable EQ does not prevent reading the mode`() = runTest {
+        val headset = ScriptedHeadset()
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        headset.ignoreEqualizerCapability = true
+
+        assertEquals(null, session.readEqualizer())
+        assertEquals(AmbientMode.NOISE_CANCELLING, session.readMode())
+    }
+
     private class ScriptedHeadset : ByteTransport {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         private var replySequence = 0
@@ -64,6 +95,10 @@ class Xm6SessionTest {
         var modeReads = 0
         var acknowledgedReplies = 0
         var ignoreModeRead = false
+        var ignoreEqualizerCapability = false
+        var applyEqualizer = false
+        var equalizerReads = 0
+        private var eq = byteArrayOf(0x57, 4, 0, 10) + ByteArray(10) { 6 }
 
         override suspend fun read(buffer: ByteArray): Int {
             val bytes = incoming.receiveCatching().getOrNull() ?: return -1
@@ -94,6 +129,23 @@ class Xm6SessionTest {
                         reply(
                             byteArrayOf(NC_ASM_RET.toByte(), 0x19, 1, 1, 0, 1, 12, 1, 2)
                         )
+                    }
+                }
+
+                Xm6Equalizer.GET_CAPABILITY -> {
+                    if (!ignoreEqualizerCapability) {
+                        reply(byteArrayOf(0x51, 4, 10, 13, 2, 0, 0, 0xa0.toByte(), 0))
+                    }
+                }
+
+                Xm6Equalizer.GET -> {
+                    equalizerReads++
+                    reply(eq)
+                }
+
+                Xm6Equalizer.SET -> {
+                    if (applyEqualizer) {
+                        eq = frame.payload.copyOf().apply { this[0] = 0x57 }
                     }
                 }
 
