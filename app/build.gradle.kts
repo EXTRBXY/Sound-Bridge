@@ -8,31 +8,35 @@ val releaseStorePassword = providers.environmentVariable("RELEASE_STORE_PASSWORD
 val releaseKeyAlias = providers.environmentVariable("RELEASE_KEY_ALIAS").orNull
 
 android {
-    namespace = "dev.soundbridge.poc"
+    namespace = "io.github.extrbxy.soundbridge"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.soundbridge.poc"
+        applicationId = "io.github.extrbxy.soundbridge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.1.1"
     }
 
     if (releaseStoreFile != null) {
         require(!releaseStorePassword.isNullOrBlank() && !releaseKeyAlias.isNullOrBlank()) {
             "Release signing requires RELEASE_STORE_PASSWORD and RELEASE_KEY_ALIAS."
         }
-        val releaseSigning = signingConfigs.create("release") {
+        signingConfigs.create("release") {
             storeFile = file(releaseStoreFile)
             storePassword = releaseStorePassword
             keyAlias = releaseKeyAlias
             storeType = "PKCS12"
             keyPassword = releaseStorePassword
         }
-        buildTypes.named("release") {
-            signingConfig = releaseSigning
+    }
+
+    buildTypes.named("release") {
+        optimization {
+            enable = true
         }
+        signingConfig = signingConfigs.findByName("release")
     }
 
     compileOptions {

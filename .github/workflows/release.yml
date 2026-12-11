@@ -55,7 +55,11 @@ jobs:
 
           apk=app/build/outputs/apk/release/app-release.apk
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
-          "$build_tools/apksigner" verify "$apk"
+          signature=$("$build_tools/apksigner" verify --print-certs "$apk")
+          if ! grep -Fxq 'Signer #1 certificate SHA-256 digest: fcab61e1a2ed9cd881ba9ddaebd9e8a0f69f1b9287b29ac3dbb04af75f9907e3' <<< "$signature"; then
+            echo "::error::Release signing certificate differs from the SoundBridge 0.1.1 key. Check the repository secrets."
+            exit 1
+          fi
           badging=$("$build_tools/aapt" dump badging "$apk")
           if [[ "$badging" != *"versionName='${GITHUB_REF_NAME#v}'"* ]]; then
             echo "::error::The tag $GITHUB_REF_NAME must match the APK versionName."

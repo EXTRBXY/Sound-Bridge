@@ -4,7 +4,7 @@ Android-клиент для управления режимами окружаю
 
 ## Сборка
 
-Нужны JDK 17, Android SDK Platform 37.0 и Build Tools 36.0.0. Задайте `ANDROID_HOME` либо укажите SDK в локальном `local.properties`. Используйте Gradle Wrapper 9.8.1. Идентификатор PoC — `dev.soundbridge.poc`, минимальный Android — 12 (API 31).
+Нужны JDK 17, Android SDK Platform 37.0 и Build Tools 36.0.0. Задайте `ANDROID_HOME` либо укажите SDK в локальном `local.properties`. Используйте Gradle Wrapper 9.8.1. Идентификатор приложения — `io.github.extrbxy.soundbridge`, минимальный Android — 12 (API 31).
 
 ```powershell
 .\gradlew.bat check :app:assembleDebug
