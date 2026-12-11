@@ -1,6 +1,9 @@
 <resources>
     <string name="app_name">SoundBridge PoC</string>
     <string name="tile_label">SoundBridge</string>
+    <string name="mode_picker_tile_label">Режимы SoundBridge</string>
+    <string name="mode_picker_title">Режим звука наушников</string>
+    <string name="mode_picker_close">Закрыть</string>
     <string name="select_device">Выбрать сопряжённое устройство</string>
     <string name="connect_device">Подключить управление</string>
     <string name="disconnect_device">Отключить управление</string>
@@ -30,7 +33,8 @@
     <string name="status_mode_rejected">Наушники сообщили о другом режиме</string>
     <string name="switch_timing">Последний подтверждённый ответ за %1$d мс</string>
     <string name="add_tile">Добавить плитку в быстрые настройки</string>
-    <string name="manual_tile">Откройте быстрые настройки, нажмите кнопку редактирования и добавьте SoundBridge.</string>
-    <string name="tile_added">Плитка SoundBridge добавлена.</string>
-    <string name="tile_exists">Плитка SoundBridge уже добавлена.</string>
+    <string name="add_mode_picker_tile">Добавить плитку выбора режима</string>
+    <string name="manual_tile">Откройте быстрые настройки, нажмите кнопку редактирования и добавьте плитку «%1$s».</string>
+    <string name="tile_added">Плитка добавлена.</string>
+    <string name="tile_exists">Плитка уже добавлена.</string>
 </resources>

@@ -25,6 +25,8 @@ import dev.soundbridge.poc.device.Pause
 import dev.soundbridge.poc.device.ProbeIssue
 import dev.soundbridge.poc.device.ProbeState
 import dev.soundbridge.poc.tile.AmbientTileService
+import dev.soundbridge.poc.tile.ModePickerTileService
+import dev.soundbridge.poc.tile.SoundBridgeTileService
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -78,7 +80,12 @@ class ProbeActivity : Activity() {
         modeButtons = AmbientMode.entries.map { desired ->
             button(desired.label()) { controller.changeMode(desired) }
         }
-        button(R.string.add_tile, ::addTile)
+        button(R.string.add_tile) {
+            addTile(AmbientTileService::class.java, R.string.tile_label)
+        }
+        button(R.string.add_mode_picker_tile) {
+            addTile(ModePickerTileService::class.java, R.string.mode_picker_tile_label)
+        }
         sony = button(R.string.open_sony, ::handOffToSony)
         render(controller.state.value)
     }
@@ -185,20 +192,21 @@ class ProbeActivity : Activity() {
             .show()
     }
 
-    private fun addTile() {
+    private fun addTile(service: Class<out SoundBridgeTileService>, label: Int) {
+        val manualMessage = getString(R.string.manual_tile, getText(label))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            AlertDialog.Builder(this).setMessage(R.string.manual_tile)
+            AlertDialog.Builder(this).setMessage(manualMessage)
                 .setPositiveButton(android.R.string.ok, null).show()
             return
         }
         val manager = getSystemService(StatusBarManager::class.java)
         if (manager == null) {
-            message(R.string.manual_tile)
+            Toast.makeText(this, manualMessage, Toast.LENGTH_LONG).show()
             return
         }
         manager.requestAddTileService(
-            ComponentName(this, AmbientTileService::class.java),
-            getText(R.string.tile_label),
+            ComponentName(this, service),
+            getText(label),
             Icon.createWithResource(this, R.drawable.ic_soundbridge),
             mainExecutor
         ) { result ->
@@ -211,7 +219,7 @@ class ProbeActivity : Activity() {
 
                 StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> Unit
 
-                else -> message(R.string.manual_tile)
+                else -> Toast.makeText(this, manualMessage, Toast.LENGTH_LONG).show()
             }
         }
     }

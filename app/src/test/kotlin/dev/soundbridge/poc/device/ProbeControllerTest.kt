@@ -17,7 +17,7 @@ class ProbeControllerTest {
     fun `cold tile click reads headset first and drops queued repeat taps`() = runTest {
         val session = FakeSession()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
-        controller.setTileVisible(true)
+        controller.setQuickSettingsVisible(tile, true)
         controller.changeMode()
         controller.changeMode()
         runCurrent()
@@ -41,7 +41,7 @@ class ProbeControllerTest {
         controller.setScreenVisible(true)
         runCurrent()
         controller.handOff()
-        controller.setTileVisible(true)
+        controller.setQuickSettingsVisible(tile, true)
         controller.changeMode()
         runCurrent()
 
@@ -59,15 +59,45 @@ class ProbeControllerTest {
     fun `closing the last surface clears the confirmed mode`() = runTest {
         val session = FakeSession()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
-        controller.setTileVisible(true)
+        controller.setQuickSettingsVisible(tile, true)
         controller.setScreenVisible(true)
         runCurrent()
         controller.setScreenVisible(false)
         assertEquals(AmbientMode.AMBIENT_SOUND, controller.state.value.mode)
-        controller.setTileVisible(false)
+        controller.setQuickSettingsVisible(tile, false)
         runCurrent()
         assertNull(controller.state.value.mode)
         assertTrue(session.closed)
+    }
+
+    @Test
+    fun `mode picker keeps its session when both tiles stop listening`() = runTest {
+        val session = FakeSession()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        val pickerTile = Any()
+        val dialog = Any()
+        controller.setQuickSettingsVisible(tile, true)
+        controller.setQuickSettingsVisible(pickerTile, true)
+        controller.setQuickSettingsVisible(dialog, true)
+        runCurrent()
+        controller.setQuickSettingsVisible(pickerTile, false)
+        controller.setQuickSettingsVisible(tile, false)
+        runCurrent()
+        assertFalse(session.closed)
+        assertEquals(1, session.reads)
+
+        controller.changeMode(AmbientMode.NOISE_CANCELLING)
+        runCurrent()
+        assertEquals(listOf(AmbientMode.NOISE_CANCELLING), session.targets)
+        assertEquals(AmbientMode.AMBIENT_SOUND, controller.state.value.mode)
+
+        session.result.complete(AmbientMode.NOISE_CANCELLING)
+        runCurrent()
+        assertEquals(AmbientMode.NOISE_CANCELLING, controller.state.value.mode)
+        controller.setQuickSettingsVisible(dialog, false)
+        runCurrent()
+        assertTrue(session.closed)
+        assertNull(controller.state.value.mode)
     }
 
     private class FakeSession : DeviceSession {
@@ -96,6 +126,7 @@ class ProbeControllerTest {
     }
 
     companion object {
+        private val tile = Any()
         private val selection = ProbeSelection(DeviceTarget("test-id", "Test headset"))
     }
 }

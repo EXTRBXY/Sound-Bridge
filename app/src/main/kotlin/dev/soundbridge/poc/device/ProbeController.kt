@@ -53,7 +53,7 @@ class ProbeController(
     val state = _state.asStateFlow()
 
     private var screenVisible = false
-    private var tileVisible = false
+    private val quickSettingsSurfaces = mutableSetOf<Any>()
     private var active: Connection? = null
     private val sessionLease = Mutex()
 
@@ -69,10 +69,13 @@ class ProbeController(
         updateVisibility(visible)
     }
 
-    fun setTileVisible(visible: Boolean) {
-        if (tileVisible == visible) return
-        tileVisible = visible
-        updateVisibility(visible)
+    fun setQuickSettingsVisible(surface: Any, visible: Boolean) {
+        val changed = if (visible) {
+            quickSettingsSurfaces.add(surface)
+        } else {
+            quickSettingsSurfaces.remove(surface)
+        }
+        if (changed) updateVisibility(visible)
     }
 
     fun refreshAccess() {
@@ -84,7 +87,7 @@ class ProbeController(
             state.value.issue == ProbeIssue.PERMISSION
         ) {
             _state.value = ProbeState(state.value.selection)
-            if (screenVisible || tileVisible) connect()
+            if (screenVisible || quickSettingsSurfaces.isNotEmpty()) connect()
         }
     }
 
@@ -140,7 +143,8 @@ class ProbeController(
     }
 
     private fun releaseIfIdle() {
-        if (screenVisible || tileVisible || state.value.pending || active == null) return
+        if (screenVisible || quickSettingsSurfaces.isNotEmpty()) return
+        if (state.value.pending || active == null) return
         stopSession()
         _state.value = state.value.copy(status = ControlStatus.IDLE, mode = null)
     }
