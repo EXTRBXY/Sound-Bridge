@@ -17,7 +17,7 @@ class ProbeControllerTest {
     fun `cold tile click reads headset first and drops queued repeat taps`() = runTest {
         val session = FakeSession()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
-        controller.setQuickSettingsVisible(tile, true)
+        controller.setSurfaceVisible(tile, true)
         controller.changeMode()
         controller.changeMode()
         runCurrent()
@@ -38,10 +38,10 @@ class ProbeControllerTest {
         val second = FakeSession()
         val opened = listOf(first, second).iterator()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { opened.next() }
-        controller.setScreenVisible(true)
+        controller.setSurfaceVisible(screen, true)
         runCurrent()
         controller.handOff()
-        controller.setQuickSettingsVisible(tile, true)
+        controller.setSurfaceVisible(tile, true)
         controller.changeMode()
         runCurrent()
 
@@ -59,14 +59,39 @@ class ProbeControllerTest {
     fun `closing the last surface clears the confirmed mode`() = runTest {
         val session = FakeSession()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
-        controller.setQuickSettingsVisible(tile, true)
-        controller.setScreenVisible(true)
+        controller.setSurfaceVisible(tile, true)
+        controller.setSurfaceVisible(screen, true)
         runCurrent()
-        controller.setScreenVisible(false)
+        controller.setSurfaceVisible(screen, false)
         assertEquals(AmbientMode.AMBIENT_SOUND, controller.state.value.mode)
-        controller.setQuickSettingsVisible(tile, false)
+        controller.setSurfaceVisible(tile, false)
         runCurrent()
         assertNull(controller.state.value.mode)
+        assertTrue(session.closed)
+    }
+
+    @Test
+    fun `closing the previous activity keeps the replacement activity connected`() = runTest {
+        val session = FakeSession()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        val replacement = Any()
+        controller.setSurfaceVisible(screen, true)
+        runCurrent()
+        controller.setSurfaceVisible(replacement, true)
+        controller.setSurfaceVisible(screen, false)
+        runCurrent()
+
+        assertEquals(1, session.reads)
+        assertEquals(AmbientMode.AMBIENT_SOUND, controller.state.value.mode)
+        controller.changeMode(AmbientMode.NOISE_CANCELLING)
+        runCurrent()
+        session.result.complete(AmbientMode.NOISE_CANCELLING)
+        runCurrent()
+        assertFalse(session.closed)
+        assertEquals(AmbientMode.NOISE_CANCELLING, controller.state.value.mode)
+
+        controller.setSurfaceVisible(replacement, false)
+        runCurrent()
         assertTrue(session.closed)
     }
 
@@ -76,12 +101,12 @@ class ProbeControllerTest {
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
         val pickerTile = Any()
         val dialog = Any()
-        controller.setQuickSettingsVisible(tile, true)
-        controller.setQuickSettingsVisible(pickerTile, true)
-        controller.setQuickSettingsVisible(dialog, true)
+        controller.setSurfaceVisible(tile, true)
+        controller.setSurfaceVisible(pickerTile, true)
+        controller.setSurfaceVisible(dialog, true)
         runCurrent()
-        controller.setQuickSettingsVisible(pickerTile, false)
-        controller.setQuickSettingsVisible(tile, false)
+        controller.setSurfaceVisible(pickerTile, false)
+        controller.setSurfaceVisible(tile, false)
         runCurrent()
         assertFalse(session.closed)
         assertEquals(1, session.reads)
@@ -94,7 +119,7 @@ class ProbeControllerTest {
         session.result.complete(AmbientMode.NOISE_CANCELLING)
         runCurrent()
         assertEquals(AmbientMode.NOISE_CANCELLING, controller.state.value.mode)
-        controller.setQuickSettingsVisible(dialog, false)
+        controller.setSurfaceVisible(dialog, false)
         runCurrent()
         assertTrue(session.closed)
         assertNull(controller.state.value.mode)
@@ -126,6 +151,7 @@ class ProbeControllerTest {
     }
 
     companion object {
+        private val screen = Any()
         private val tile = Any()
         private val selection = ProbeSelection(DeviceTarget("test-id", "Test headset"))
     }

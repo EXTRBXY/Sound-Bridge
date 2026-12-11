@@ -10,6 +10,8 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 ktlint_code_style = android_studio
+# Compose names Unit-returning UI functions in PascalCase.
+ktlint_function_naming_ignore_when_annotated_with = Composable
 
 [*.{yml,yaml}]
 indent_style = space

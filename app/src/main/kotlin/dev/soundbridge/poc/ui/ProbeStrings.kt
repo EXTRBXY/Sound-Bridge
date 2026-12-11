@@ -14,6 +14,13 @@ internal fun AmbientMode?.label(): Int = when (this) {
     null -> R.string.mode_unknown
 }
 
+internal fun AmbientMode?.icon(): Int = when (this) {
+    AmbientMode.NOISE_CANCELLING -> R.drawable.ic_noise_cancelling
+    AmbientMode.AMBIENT_SOUND -> R.drawable.ic_ambient_sound
+    AmbientMode.OFF -> R.drawable.ic_mode_off
+    null -> R.drawable.ic_soundbridge
+}
+
 internal fun ProbeState.statusLabel(): Int = when {
     selection.pause == Pause.SONY_HANDOFF -> R.string.status_sony
     selection.pause == Pause.MANUAL -> R.string.status_paused

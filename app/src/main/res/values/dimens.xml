@@ -1,0 +1,7 @@
+<resources>
+    <dimen name="mode_picker_width">288dp</dimen>
+    <dimen name="mode_picker_padding">16dp</dimen>
+    <dimen name="mode_picker_corner_radius">28dp</dimen>
+    <dimen name="mode_picker_button_size">56dp</dimen>
+    <dimen name="mode_picker_icon_padding">14dp</dimen>
+</resources>

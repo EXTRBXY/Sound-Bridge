@@ -1,9 +1,8 @@
 <resources>
-    <string name="app_name">SoundBridge PoC</string>
+    <string name="app_name">SoundBridge</string>
     <string name="tile_label">SoundBridge</string>
     <string name="mode_picker_tile_label">SoundBridge modes</string>
     <string name="mode_picker_title">Headphone sound mode</string>
-    <string name="mode_picker_close">Close</string>
     <string name="select_device">Choose paired device</string>
     <string name="connect_device">Connect</string>
     <string name="disconnect_device">Disconnect controls</string>
@@ -32,7 +31,13 @@
     <string name="status_unsupported">Headset model or protocol format unsupported</string>
     <string name="status_mode_rejected">Headset reported a different mode</string>
     <string name="switch_timing">Last confirmed response: %1$d ms</string>
-    <string name="add_tile">Add Quick Settings tile</string>
+    <string name="add_tile">Add cycle tile</string>
+    <string name="tile_settings_title">Quick Settings tiles</string>
+    <string name="tile_settings_summary">Cycle and direct mode selection</string>
+    <string name="cycle_tile_title">SoundBridge cycle</string>
+    <string name="cycle_tile_description">Switch to the next mode with one tap.</string>
+    <string name="picker_tile_description">Open a window to choose any mode.</string>
+    <string name="back_to_home">Back</string>
     <string name="add_mode_picker_tile">Add mode picker tile</string>
     <string name="manual_tile">Open Quick Settings, tap Edit, then add %1$s.</string>
     <string name="tile_added">Tile added.</string>

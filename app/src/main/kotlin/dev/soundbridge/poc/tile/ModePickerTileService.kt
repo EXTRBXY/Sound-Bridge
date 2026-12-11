@@ -1,75 +1,43 @@
 package dev.soundbridge.poc.tile
 
-import android.app.AlertDialog
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.TextView
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
+import android.view.WindowManager
 import dev.soundbridge.poc.R
-import dev.soundbridge.poc.device.AmbientMode
-import dev.soundbridge.poc.device.ControlStatus
-import dev.soundbridge.poc.ui.label
-import dev.soundbridge.poc.ui.statusLabel
-import kotlin.math.roundToInt
+import dev.soundbridge.poc.ui.ModePickerView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class ModePickerTileService : SoundBridgeTileService() {
     override val tileLabel = R.string.mode_picker_tile_label
-    private var dialog: AlertDialog? = null
+    private var dialog: Dialog? = null
     private var observing: Job? = null
 
     override fun onDeviceClick() {
         if (dialog != null) return
-        val status = TextView(this).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val content = ModePickerView(this, controller::changeMode)
+        content.render(controller.state.value)
+        val picker = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setContentView(content)
+            setCanceledOnTouchOutside(true)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
-        val choices = RadioGroup(this)
-        val buttons = AmbientMode.entries.associateWith { mode ->
-            RadioButton(this).apply {
-                id = View.generateViewId()
-                setText(mode.label())
-                minHeight = (48 * resources.displayMetrics.density).roundToInt()
-                isEnabled = false
-                choices.addView(this)
-            }
-        }
-        buttons.forEach { (mode, button) ->
-            button.setOnClickListener {
-                val confirmed = controller.state.value.mode
-                choices.check(buttons[confirmed]?.id ?: View.NO_ID)
-                if (mode != confirmed) controller.changeMode(mode)
-            }
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val padding = (24 * resources.displayMetrics.density).roundToInt()
-            setPadding(padding, 0, padding, 0)
-            addView(status)
-            addView(choices)
-        }
-        val picker = AlertDialog.Builder(this)
-            .setTitle(R.string.mode_picker_title)
-            .setView(content)
-            .setNegativeButton(R.string.mode_picker_close, null)
-            .create()
         picker.setOnDismissListener { releasePicker(picker) }
         showDialog(picker)
         dialog = picker
-        controller.setQuickSettingsVisible(picker, true)
+        val horizontalPadding = resources.getDimensionPixelSize(R.dimen.mode_picker_padding)
+        val availableWidth = resources.displayMetrics.widthPixels - 2 * horizontalPadding
+        val pickerWidth = resources.getDimensionPixelSize(R.dimen.mode_picker_width)
+        picker.window?.setLayout(
+            minOf(pickerWidth, availableWidth),
+            WindowManager.LayoutParams.WRAP_CONTENT
+        )
+        controller.setSurfaceVisible(picker, true)
         observing = scope.launch {
-            controller.state.collect { state ->
-                val ready = state.status == ControlStatus.READY
-                choices.check(buttons[state.mode]?.id ?: View.NO_ID)
-                status.visibility = if (ready && !state.pending && state.issue == null) {
-                    View.GONE
-                } else {
-                    View.VISIBLE
-                }
-                status.setText(state.statusLabel())
-                buttons.values.forEach { it.isEnabled = ready && !state.pending }
-            }
+            controller.state.collect(content::render)
         }
     }
 
@@ -81,11 +49,11 @@ class ModePickerTileService : SoundBridgeTileService() {
         super.onDestroy()
     }
 
-    private fun releasePicker(picker: AlertDialog) {
+    private fun releasePicker(picker: Dialog) {
         if (dialog !== picker) return
         observing?.cancel()
         observing = null
         dialog = null
-        controller.setQuickSettingsVisible(picker, false)
+        controller.setSurfaceVisible(picker, false)
     }
 }
