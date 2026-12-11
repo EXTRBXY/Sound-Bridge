@@ -103,13 +103,14 @@ class ProbeActivity : ComponentActivity() {
                 onApplyAmbient = controller::setAmbientSettings,
                 onApplyPreset = controller::setEqualizerPreset,
                 onApplyBands = controller::setEqualizerBands,
-                versionSection = {
+                versionSection = { showDetails ->
                     if (BuildConfig.DEBUG) {
-                        VersionLabel()
+                        if (showDetails) VersionLabel()
                     } else {
                         val update by app.updates.state.collectAsStateWithLifecycle()
                         UpdateSection(
                             state = update,
+                            showDetails = showDetails,
                             allowPrompt = pairedDevices == null,
                             onCheck = { app.updates.check(manual = true) },
                             onDismiss = app.updates::dismissPrompt,

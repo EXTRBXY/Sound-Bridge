@@ -1,11 +1,7 @@
 package io.github.extrbxy.soundbridge.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,7 +9,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.BuildConfig
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.update.UpdateState
@@ -30,17 +25,15 @@ internal fun VersionLabel() {
 @Composable
 internal fun UpdateSection(
     state: UpdateState,
+    showDetails: Boolean,
     allowPrompt: Boolean,
     onCheck: () -> Unit,
     onDismiss: () -> Unit,
     onInstall: () -> Unit
 ) {
     val available = state.release?.let { stringResource(R.string.update_available, it.version) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+    if (showDetails) {
+        StudioCard {
             VersionLabel()
             if (available != null) Text(available)
             val status = when (state.status) {

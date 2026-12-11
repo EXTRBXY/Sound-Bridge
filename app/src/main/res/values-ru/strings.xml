@@ -90,4 +90,11 @@
     <string name="eq_preset_mellow">Мягкий</string>
     <string name="eq_preset_custom">Свой %1$d</string>
     <string name="eq_preset_other">Пресет %1$02X</string>
+    <string name="studio_settings">Настройки</string>
+    <string name="studio_sound_title">Окружающий звук</string>
+    <string name="studio_anc">Шумодав</string>
+    <string name="studio_eq_title">Эквалайзер</string>
+    <string name="studio_eq_open">Открыть эквалайзер</string>
+    <string name="studio_level_readout">%1$d / 20</string>
+    <string name="studio_eq_zero">0 дБ</string>
 </resources>

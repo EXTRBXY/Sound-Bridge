@@ -5,14 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
-import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSensitivity
 import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.ControlStatus
@@ -47,12 +45,9 @@ import io.github.extrbxy.soundbridge.device.SettingsIssue
 import kotlin.math.roundToInt
 
 @Composable
-internal fun HeadphoneSettings(
+internal fun EqualizerSettings(
     state: ProbeState,
-    onBack: () -> Unit,
     onLoad: () -> Unit,
-    onEnableAmbient: () -> Unit,
-    onApplyAmbient: (AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit
 ) {
@@ -62,13 +57,12 @@ internal fun HeadphoneSettings(
     LaunchedEffect(enabled, initialReadRequested) {
         if (enabled && !initialReadRequested) {
             initialReadRequested = true
-            onLoad()
+            if (state.equalizer == null) onLoad()
         }
     }
 
-    TextButton(onClick = onBack) { Text(stringResource(R.string.back_to_home)) }
     Text(
-        stringResource(R.string.headphone_settings_title),
+        stringResource(R.string.studio_eq_title),
         style = MaterialTheme.typography.headlineMedium
     )
 
@@ -79,27 +73,7 @@ internal fun HeadphoneSettings(
 
     if (state.settingsPending) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-    val issue = when (state.settingsIssue) {
-        SettingsIssue.UNAVAILABLE -> R.string.headphone_settings_unavailable
-        SettingsIssue.REJECTED -> R.string.headphone_settings_rejected
-        SettingsIssue.FAILED -> R.string.headphone_settings_failed
-        null -> null
-    }
-    if (issue != null) {
-        Text(
-            stringResource(issue),
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-        )
-    }
-
-    AmbientSettingsCard(
-        confirmed = state.ambientSettings,
-        ambientMode = state.mode == AmbientMode.AMBIENT_SOUND,
-        enabled = enabled,
-        onEnableAmbient = onEnableAmbient,
-        onApply = onApplyAmbient
-    )
+    SettingsFeedback(state)
     EqualizerCard(state.equalizer, enabled, onApplyPreset, onApplyBands)
     TextButton(onClick = onLoad, enabled = enabled) {
         Text(stringResource(R.string.headphone_settings_refresh))
@@ -107,34 +81,67 @@ internal fun HeadphoneSettings(
 }
 
 @Composable
-private fun AmbientSettingsCard(
-    confirmed: AmbientSettings?,
-    ambientMode: Boolean,
-    enabled: Boolean,
-    onEnableAmbient: () -> Unit,
-    onApply: (AmbientSettings) -> Unit
-) {
-    SettingsCard(R.string.mode_ambient) {
-        if (!ambientMode) {
-            Text(stringResource(R.string.ambient_settings_activate))
-            TextButton(onClick = onEnableAmbient, enabled = enabled) {
-                Text(stringResource(R.string.mode_ambient))
-            }
-        } else if (confirmed != null) {
-            AmbientControls(confirmed, enabled, onApply)
-        } else {
-            Text(stringResource(R.string.headphone_settings_not_read))
+internal fun SettingsFeedback(state: ProbeState) {
+    val issue = when (state.settingsIssue) {
+        SettingsIssue.UNAVAILABLE -> R.string.headphone_settings_unavailable
+        SettingsIssue.REJECTED -> R.string.headphone_settings_rejected
+        SettingsIssue.FAILED -> R.string.headphone_settings_failed
+        null -> return
+    }
+    Text(
+        stringResource(issue),
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    )
+}
+
+@Composable
+internal fun EqualizerOverview(state: ProbeState, onOpen: () -> Unit) {
+    val confirmed = state.equalizer.takeIf { state.status == ControlStatus.READY }
+    StudioCard {
+        Text(stringResource(R.string.studio_eq_title), style = MaterialTheme.typography.titleLarge)
+        if (confirmed != null) {
+            Text(
+                stringResource(R.string.eq_settings_current_preset, presetName(confirmed.preset)),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            EqualizerPlot(confirmed, confirmed.bands)
+        }
+        TextButton(onClick = onOpen, enabled = state.status == ControlStatus.READY) {
+            Text(stringResource(R.string.studio_eq_open))
         }
     }
 }
 
 @Composable
-private fun AmbientControls(
+internal fun AmbientControls(
     confirmed: AmbientSettings,
     enabled: Boolean,
     onApply: (AmbientSettings) -> Unit
 ) {
     var draft by remember(confirmed) { mutableStateOf(confirmed) }
+    if (!draft.automatic) {
+        val label = stringResource(R.string.ambient_settings_level)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, Modifier.weight(1f))
+            Text(
+                stringResource(R.string.studio_level_readout, draft.level),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
+            )
+        }
+        StudioLevelSlider(draft.level, label, enabled) { draft = draft.copy(level = it) }
+    }
+    SettingSwitch(
+        title = stringResource(R.string.ambient_settings_focus_voice),
+        checked = draft.voiceFocus,
+        enabled = enabled,
+        onChange = { draft = draft.copy(voiceFocus = it) }
+    )
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     SettingSwitch(
         title = stringResource(R.string.ambient_settings_automatic),
         checked = draft.automatic,
@@ -153,37 +160,19 @@ private fun AmbientControls(
                 )
             }
         }
-    } else {
-        val label = stringResource(R.string.ambient_settings_level)
-        Text(stringResource(R.string.ambient_settings_level_value, draft.level))
-        Slider(
-            value = draft.level.coerceIn(1, 20).toFloat(),
-            onValueChange = { draft = draft.copy(level = it.roundToInt()) },
-            modifier = Modifier.semantics {
-                contentDescription = label
-                stateDescription = draft.level.toString()
-            },
-            enabled = enabled,
-            valueRange = 1f..20f,
-            steps = 18
-        )
     }
-    SettingSwitch(
-        title = stringResource(R.string.ambient_settings_focus_voice),
-        checked = draft.voiceFocus,
-        enabled = enabled,
-        onChange = { draft = draft.copy(voiceFocus = it) }
-    )
     val effectiveDraft = if (draft.automatic) {
         draft.copy(level = confirmed.level)
     } else {
         draft.copy(sensitivity = confirmed.sensitivity)
     }
-    ApplyControls(
-        enabled = enabled && effectiveDraft != confirmed,
-        onApply = { onApply(effectiveDraft) },
-        onReset = { draft = confirmed }
-    )
+    if (effectiveDraft != confirmed) {
+        ApplyControls(
+            enabled = enabled,
+            onApply = { onApply(effectiveDraft) },
+            onReset = { draft = confirmed }
+        )
+    }
 }
 
 @Composable
@@ -193,10 +182,10 @@ private fun EqualizerCard(
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit
 ) {
-    SettingsCard(R.string.eq_settings_title) {
+    StudioCard {
         if (confirmed == null) {
             Text(stringResource(R.string.headphone_settings_not_read))
-            return@SettingsCard
+            return@StudioCard
         }
         var choosing by remember { mutableStateOf(false) }
         var editing by remember(confirmed.preset) { mutableStateOf(false) }
@@ -221,6 +210,7 @@ private fun EqualizerCard(
         ) {
             Text(stringResource(R.string.eq_settings_choose_preset))
         }
+        if (hasBands) EqualizerPlot(confirmed, if (editing) draft else confirmed.bands)
         if (choosing) {
             PresetPicker(
                 title = R.string.eq_settings_choose_preset,
@@ -371,19 +361,6 @@ private fun EqualizerBand(
             steps = (max - min - 1).coerceAtLeast(0)
         )
         Text(value, Modifier.widthIn(min = 28.dp))
-    }
-}
-
-@Composable
-private fun SettingsCard(title: Int, contents: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleLarge)
-            contents()
-        }
     }
 }
 

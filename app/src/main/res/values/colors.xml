@@ -1,7 +1,7 @@
 <resources>
-    <color name="soundbridge_primary">#006B5C</color>
+    <color name="soundbridge_primary">#87472A</color>
     <color name="soundbridge_on_primary">#FFFFFF</color>
-    <color name="soundbridge_surface">#F6FAF8</color>
-    <color name="soundbridge_surface_container">#E9F0ED</color>
-    <color name="soundbridge_on_surface_variant">#404844</color>
+    <color name="soundbridge_surface">#FBF6F0</color>
+    <color name="soundbridge_surface_container">#F3E9E0</color>
+    <color name="soundbridge_on_surface_variant">#604F44</color>
 </resources>

@@ -90,4 +90,11 @@
     <string name="eq_preset_mellow">Mellow</string>
     <string name="eq_preset_custom">Custom %1$d</string>
     <string name="eq_preset_other">Preset %1$02X</string>
+    <string name="studio_settings">Settings</string>
+    <string name="studio_sound_title">Noise control</string>
+    <string name="studio_anc">ANC</string>
+    <string name="studio_eq_title">Equalizer</string>
+    <string name="studio_eq_open">Open equalizer</string>
+    <string name="studio_level_readout">%1$d / 20</string>
+    <string name="studio_eq_zero">0 dB</string>
 </resources>
