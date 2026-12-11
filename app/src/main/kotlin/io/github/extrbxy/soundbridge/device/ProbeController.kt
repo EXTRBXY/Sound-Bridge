@@ -121,10 +121,13 @@ class ProbeController(
 
     fun loadSettings() = enqueue(Command.LoadSettings)
 
-    fun setAmbientSettings(desired: AmbientSettings) {
+    fun setAmbientSettings(expected: AmbientSettings, desired: AmbientSettings) {
         val current = state.value
-        val expected = current.ambientSettings ?: return
-        if (current.mode == AmbientMode.AMBIENT_SOUND && desired != expected) {
+        if (current.mode == AmbientMode.AMBIENT_SOUND && current.ambientSettings != null &&
+            desired != expected
+        ) {
+            // Compare against the displayed settings, not a notification that may have arrived
+            // since composition. The session applies only the changed fields to its latest read.
             enqueue(Command.Ambient(expected, desired))
         }
     }

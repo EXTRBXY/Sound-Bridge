@@ -10,9 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -61,20 +59,29 @@ internal fun EqualizerSettings(
         }
     }
 
-    Text(
-        stringResource(R.string.studio_eq_title),
-        style = MaterialTheme.typography.headlineMedium
-    )
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            stringResource(R.string.studio_eq_title),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.headlineMedium
+        )
+        StudioBusyIndicator(
+            busy = state.settingsPending,
+            description = stringResource(R.string.status_switching)
+        )
+    }
 
     if (!ready) {
         Text(stringResource(R.string.headphone_settings_connect))
         return
     }
 
-    if (state.settingsPending) LinearProgressIndicator(Modifier.fillMaxWidth())
-
     SettingsFeedback(state)
-    EqualizerCard(state.equalizer, enabled, onApplyPreset, onApplyBands)
+    EqualizerCard(state.equalizer, enabled, state.settingsIssue, onApplyPreset, onApplyBands)
     TextButton(onClick = onLoad, enabled = enabled) {
         Text(stringResource(R.string.headphone_settings_refresh))
     }
@@ -117,10 +124,15 @@ internal fun EqualizerOverview(state: ProbeState, onOpen: () -> Unit) {
 internal fun AmbientControls(
     confirmed: AmbientSettings,
     enabled: Boolean,
-    onApply: (AmbientSettings) -> Unit
+    onApply: (AmbientSettings, AmbientSettings) -> Unit,
+    settingsIssue: SettingsIssue?
 ) {
-    var draft by remember(confirmed) { mutableStateOf(confirmed) }
-    if (!draft.automatic) {
+    var level by remember(confirmed) { mutableStateOf(confirmed.level) }
+    // A refusal may leave the confirmed settings unchanged; restore the real reading on completion.
+    LaunchedEffect(enabled, settingsIssue) {
+        if (enabled) level = confirmed.level
+    }
+    if (!confirmed.automatic) {
         val label = stringResource(R.string.ambient_settings_level)
         Row(
             Modifier.fillMaxWidth(),
@@ -129,49 +141,51 @@ internal fun AmbientControls(
         ) {
             Text(label, Modifier.weight(1f))
             Text(
-                stringResource(R.string.studio_level_readout, draft.level),
+                stringResource(R.string.studio_level_readout, level),
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
             )
         }
-        StudioLevelSlider(draft.level, label, enabled) { draft = draft.copy(level = it) }
+        StudioLevelSlider(
+            level = level,
+            label = label,
+            enabled = enabled,
+            onChange = { level = it },
+            onFinished = {
+                if (enabled && level != confirmed.level) {
+                    onApply(confirmed, confirmed.copy(level = level))
+                }
+            }
+        )
     }
     SettingSwitch(
         title = stringResource(R.string.ambient_settings_focus_voice),
-        checked = draft.voiceFocus,
+        checked = confirmed.voiceFocus,
         enabled = enabled,
-        onChange = { draft = draft.copy(voiceFocus = it) }
+        onChange = { onApply(confirmed, confirmed.copy(voiceFocus = it)) }
     )
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     SettingSwitch(
         title = stringResource(R.string.ambient_settings_automatic),
-        checked = draft.automatic,
+        checked = confirmed.automatic,
         enabled = enabled,
-        onChange = { draft = draft.copy(automatic = it) }
+        onChange = { onApply(confirmed, confirmed.copy(automatic = it)) }
     )
-    if (draft.automatic) {
+    if (confirmed.automatic) {
         Text(stringResource(R.string.ambient_settings_sensitivity))
         Column(Modifier.selectableGroup()) {
             AmbientSensitivity.entries.forEach { sensitivity ->
                 ChoiceRow(
                     text = stringResource(sensitivity.label()),
-                    selected = draft.sensitivity == sensitivity,
+                    selected = confirmed.sensitivity == sensitivity,
                     enabled = enabled,
-                    onClick = { draft = draft.copy(sensitivity = sensitivity) }
+                    onClick = {
+                        if (confirmed.sensitivity != sensitivity) {
+                            onApply(confirmed, confirmed.copy(sensitivity = sensitivity))
+                        }
+                    }
                 )
             }
         }
-    }
-    val effectiveDraft = if (draft.automatic) {
-        draft.copy(level = confirmed.level)
-    } else {
-        draft.copy(sensitivity = confirmed.sensitivity)
-    }
-    if (effectiveDraft != confirmed) {
-        ApplyControls(
-            enabled = enabled,
-            onApply = { onApply(effectiveDraft) },
-            onReset = { draft = confirmed }
-        )
     }
 }
 
@@ -179,6 +193,7 @@ internal fun AmbientControls(
 private fun EqualizerCard(
     confirmed: EqualizerState?,
     enabled: Boolean,
+    settingsIssue: SettingsIssue?,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit
 ) {
@@ -187,19 +202,27 @@ private fun EqualizerCard(
             Text(stringResource(R.string.headphone_settings_not_read))
             return@StudioCard
         }
-        var choosing by remember { mutableStateOf(false) }
-        var editing by remember(confirmed.preset) { mutableStateOf(false) }
-        var draft by remember(confirmed) { mutableStateOf(confirmed.bands) }
-        val hasBands = draft.isNotEmpty() && confirmed.frequencies.size == draft.size &&
-            confirmed.maxLevel > 0
+
         val editablePresets = confirmed.supportedPresets.filter { it in 0xa0..0xa4 }.distinct()
-        val defaultCustomPreset = confirmed.customPreset?.takeIf(editablePresets::contains)
-            ?: editablePresets.firstOrNull()
-        var targetPreset by remember(confirmed.preset, editablePresets) {
-            mutableStateOf(defaultCustomPreset)
+        val capabilitiesKnown = confirmed.frequencies.isNotEmpty() && confirmed.maxLevel > 0
+        val confirmedBands = confirmed.bands.takeIf {
+            capabilitiesKnown && it.size == confirmed.frequencies.size
         }
+        val center = confirmed.maxLevel / 2
+        val startingBands = confirmedBands ?: List(confirmed.frequencies.size) { center }
+        val currentCustom = confirmed.preset.takeIf(editablePresets::contains)
+        var chosenCopyTarget by remember(confirmed.preset, editablePresets) {
+            mutableStateOf<Int?>(null)
+        }
+        val target = currentCustom ?: chosenCopyTarget
+        var choosing by remember { mutableStateOf(false) }
         var choosingTarget by remember { mutableStateOf(false) }
-        val canEdit = targetPreset != null && hasBands
+        var editing by remember { mutableStateOf(false) }
+        var preview by remember(confirmed, target) { mutableStateOf(startingBands) }
+        LaunchedEffect(enabled, settingsIssue) {
+            if (enabled) preview = startingBands
+        }
+
         Text(
             stringResource(R.string.eq_settings_current_preset, presetName(confirmed.preset)),
             style = MaterialTheme.typography.titleMedium
@@ -210,7 +233,6 @@ private fun EqualizerCard(
         ) {
             Text(stringResource(R.string.eq_settings_choose_preset))
         }
-        if (hasBands) EqualizerPlot(confirmed, if (editing) draft else confirmed.bands)
         if (choosing) {
             PresetPicker(
                 title = R.string.eq_settings_choose_preset,
@@ -220,79 +242,81 @@ private fun EqualizerCard(
                 onDismiss = { choosing = false },
                 onSelect = { preset ->
                     choosing = false
-                    onApplyPreset(preset)
+                    if (preset != confirmed.preset) {
+                        editing = false
+                        chosenCopyTarget = null
+                        onApplyPreset(preset)
+                    }
                 }
             )
         }
-        if (!hasBands && confirmed.bands.isEmpty() && targetPreset != null &&
-            confirmed.frequencies.isNotEmpty() && confirmed.maxLevel > 0
-        ) {
+        if (editing && target != null) {
+            EqualizerPlot(confirmed, preview)
+        } else if (confirmedBands != null) {
+            EqualizerPlot(confirmed, confirmedBands)
+        }
+        if (capabilitiesKnown && editablePresets.isNotEmpty()) {
             TextButton(
                 onClick = {
-                    draft = List(confirmed.frequencies.size) { confirmed.maxLevel / 2 }
-                    editing = true
+                    when {
+                        editing -> {
+                            editing = false
+                            chosenCopyTarget = null
+                        }
+
+                        currentCustom != null -> editing = true
+
+                        else -> choosingTarget = true
+                    }
                 },
                 enabled = enabled
             ) {
-                Text(stringResource(R.string.eq_settings_flat_draft))
+                val label = when {
+                    editing -> R.string.eq_settings_hide
+                    currentCustom != null -> R.string.studio_eq_edit_bands
+                    else -> R.string.studio_eq_choose_copy_slot
+                }
+                Text(stringResource(label))
             }
         }
-        if (hasBands) {
-            TextButton(onClick = { editing = !editing }, enabled = enabled) {
+        if (choosingTarget) {
+            PresetPicker(
+                title = R.string.studio_eq_choose_copy_slot,
+                presets = editablePresets,
+                selectedPreset = chosenCopyTarget,
+                enabled = enabled,
+                onDismiss = { choosingTarget = false },
+                onSelect = { preset ->
+                    chosenCopyTarget = preset
+                    editing = true
+                    choosingTarget = false
+                }
+            )
+        }
+        if (editing && target != null && capabilitiesKnown) {
+            Text(
+                stringResource(R.string.studio_eq_auto_target, presetName(target)),
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (confirmedBands == null) {
                 Text(
-                    stringResource(
-                        if (editing) R.string.eq_settings_hide else R.string.eq_settings_bands
-                    )
+                    stringResource(R.string.studio_eq_flat_preview),
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
-        }
-        if (editing && hasBands) {
-            val center = confirmed.maxLevel / 2
             confirmed.frequencies.forEachIndexed { index, hz ->
                 EqualizerBand(
                     frequency = hz,
-                    signedLevel = draft[index] - center,
+                    signedLevel = preview[index] - center,
                     min = -center,
                     max = confirmed.maxLevel - center,
-                    enabled = enabled && canEdit,
+                    enabled = enabled,
                     onChange = { level ->
-                        draft = draft.toMutableList().apply { set(index, level + center) }
-                    }
-                )
-            }
-            if (canEdit) {
-                val custom = requireNotNull(targetPreset)
-                if (editablePresets.size > 1) {
-                    TextButton(onClick = { choosingTarget = true }, enabled = enabled) {
-                        Text(stringResource(R.string.eq_settings_choose_target))
-                    }
-                }
-                if (choosingTarget) {
-                    PresetPicker(
-                        title = R.string.eq_settings_choose_target,
-                        presets = editablePresets,
-                        selectedPreset = custom,
-                        enabled = enabled,
-                        onDismiss = { choosingTarget = false },
-                        onSelect = { preset ->
-                            targetPreset = preset
-                            choosingTarget = false
-                        }
-                    )
-                }
-                Text(
-                    stringResource(R.string.eq_settings_apply_target, presetName(custom)),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                ApplyControls(
-                    enabled = enabled && (draft != confirmed.bands || custom != confirmed.preset),
-                    onApply = { onApplyBands(custom, draft) },
-                    onReset = {
-                        draft = confirmed.bands
-                        targetPreset = defaultCustomPreset
+                        preview = preview.toMutableList().apply { set(index, level + center) }
                     },
-                    resetEnabled = enabled &&
-                        (draft != confirmed.bands || custom != defaultCustomPreset)
+                    onFinished = {
+                        if (enabled && preview != startingBands) onApplyBands(target, preview)
+                    }
                 )
             }
         }
@@ -303,7 +327,7 @@ private fun EqualizerCard(
 private fun PresetPicker(
     title: Int,
     presets: List<Int>,
-    selectedPreset: Int,
+    selectedPreset: Int?,
     enabled: Boolean,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
@@ -339,7 +363,8 @@ private fun EqualizerBand(
     min: Int,
     max: Int,
     enabled: Boolean,
-    onChange: (Int) -> Unit
+    onChange: (Int) -> Unit,
+    onFinished: () -> Unit
 ) {
     val label = stringResource(R.string.eq_settings_frequency, frequency)
     val value = stringResource(R.string.eq_settings_gain, signedLevel)
@@ -352,6 +377,7 @@ private fun EqualizerBand(
         Slider(
             value = signedLevel.toFloat(),
             onValueChange = { onChange(it.roundToInt()) },
+            onValueChangeFinished = onFinished,
             modifier = Modifier.weight(1f).semantics {
                 contentDescription = label
                 stateDescription = value
@@ -383,23 +409,6 @@ private fun SettingSwitch(
             modifier = Modifier.semantics { contentDescription = title },
             enabled = enabled
         )
-    }
-}
-
-@Composable
-private fun ApplyControls(
-    enabled: Boolean,
-    onApply: () -> Unit,
-    onReset: () -> Unit,
-    resetEnabled: Boolean = enabled
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onApply, enabled = enabled) {
-            Text(stringResource(R.string.headphone_settings_apply))
-        }
-        TextButton(onClick = onReset, enabled = resetEnabled) {
-            Text(stringResource(R.string.headphone_settings_reset_draft))
-        }
     }
 }
 

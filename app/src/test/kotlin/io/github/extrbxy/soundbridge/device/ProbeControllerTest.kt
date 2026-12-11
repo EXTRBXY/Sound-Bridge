@@ -150,10 +150,39 @@ class ProbeControllerTest {
             assertTrue(session.closed)
         }
 
-    private class FakeSession : DeviceSession {
+    @Test
+    fun `immediate ambient change keeps the UI baseline and waits for headsets to confirm`() =
+        runTest {
+            val displayed = AmbientSettings(7, false, false, AmbientSensitivity.STANDARD)
+            val actual = displayed.copy(level = 12)
+            val desired = displayed.copy(voiceFocus = true)
+            val session = FakeSession(ambientSettings = actual)
+            val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+            controller.setSurfaceVisible(screen, true)
+            runCurrent()
+
+            controller.setAmbientSettings(displayed, desired)
+            controller.setAmbientSettings(displayed, displayed.copy(level = 4))
+            runCurrent()
+            assertEquals(listOf(displayed to desired), session.ambientWrites)
+            assertTrue(controller.state.value.settingsPending)
+            assertEquals(actual, controller.state.value.ambientSettings)
+
+            val readBack = actual.copy(voiceFocus = true)
+            session.ambientResult.complete(readBack)
+            runCurrent()
+            assertEquals(readBack, controller.state.value.ambientSettings)
+            assertNull(controller.state.value.settingsIssue)
+            assertFalse(controller.state.value.settingsPending)
+        }
+
+    private class FakeSession(override var ambientSettings: AmbientSettings? = null) :
+        DeviceSession {
         val targets = mutableListOf<AmbientMode>()
         val result = CompletableDeferred<AmbientMode>()
         val settings = CompletableDeferred<EqualizerState?>()
+        val ambientResult = CompletableDeferred<AmbientSettings>()
+        val ambientWrites = mutableListOf<Pair<AmbientSettings, AmbientSettings>>()
         override suspend fun readEqualizer(): EqualizerState? = settings.await()
         var reads = 0
         var closed = false
@@ -170,6 +199,15 @@ class ProbeControllerTest {
         override suspend fun setMode(target: AmbientMode): AmbientMode {
             targets += target
             return result.await()
+        }
+
+        override suspend fun setAmbientSettings(
+            expected: AmbientSettings,
+            desired: AmbientSettings
+        ): AmbientMode {
+            ambientWrites += expected to desired
+            ambientSettings = ambientResult.await()
+            return AmbientMode.AMBIENT_SOUND
         }
 
         override fun close() {

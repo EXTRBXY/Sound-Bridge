@@ -2,6 +2,7 @@ package io.github.extrbxy.soundbridge.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -25,8 +27,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
@@ -52,13 +56,31 @@ internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+@Composable
+internal fun StudioBusyIndicator(busy: Boolean, description: String?) {
+    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp).clearAndSetSemantics {
+                    if (description != null) {
+                        contentDescription = description
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                },
+                strokeWidth = 2.dp
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StudioLevelSlider(
     level: Int,
     label: String,
     enabled: Boolean,
-    onChange: (Int) -> Unit
+    onChange: (Int) -> Unit,
+    onFinished: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val accent = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.62f)
@@ -70,6 +92,7 @@ internal fun StudioLevelSlider(
     Slider(
         value = level.coerceIn(1, 20).toFloat(),
         onValueChange = { onChange(it.roundToInt()) },
+        onValueChangeFinished = onFinished,
         modifier = Modifier.fillMaxWidth().semantics {
             contentDescription = label
             stateDescription = readout

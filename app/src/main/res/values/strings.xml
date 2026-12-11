@@ -97,4 +97,8 @@
     <string name="studio_eq_open">Open equalizer</string>
     <string name="studio_level_readout">%1$d / 20</string>
     <string name="studio_eq_zero">0 dB</string>
+    <string name="studio_eq_edit_bands">Edit bands</string>
+    <string name="studio_eq_choose_copy_slot">Choose a custom slot to edit a copy</string>
+    <string name="studio_eq_auto_target">Changes are saved to %1$s as you edit.</string>
+    <string name="studio_eq_flat_preview">No bands were read. Editing starts from a flat curve.</string>
 </resources>

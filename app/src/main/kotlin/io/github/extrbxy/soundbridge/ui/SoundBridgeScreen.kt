@@ -25,7 +25,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -40,15 +39,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.device.AmbientMode
@@ -76,7 +73,7 @@ internal fun SoundBridgeScreen(
     onAddPickerTile: () -> Unit,
     onOpenSony: () -> Unit,
     onLoadSettings: () -> Unit,
-    onApplyAmbient: (AmbientSettings) -> Unit,
+    onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
     versionSection: @Composable (showDetails: Boolean) -> Unit
@@ -194,6 +191,12 @@ private fun DeviceCard(
     val target = state.selection.target
     val connected = state.status == ControlStatus.READY
     val connecting = state.status == ControlStatus.CONNECTING
+    // Connection stays ready while a command awaits confirmation. Keep its label and layout.
+    val connectionLabel = if (connected && state.pending) {
+        R.string.status_connected
+    } else {
+        state.statusLabel()
+    }
     StudioCard {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -213,22 +216,31 @@ private fun DeviceCard(
                     Text(target.label, style = MaterialTheme.typography.titleLarge)
                 }
                 Text(
-                    stringResource(state.statusLabel()),
+                    stringResource(connectionLabel),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                if (showActions && connected && state.lastSwitchMillis != null) {
+                if (showActions && connected) {
+                    val timing = state.lastSwitchMillis
                     Text(
-                        stringResource(R.string.switch_timing, state.lastSwitchMillis),
+                        if (timing == null) "" else stringResource(R.string.switch_timing, timing),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        minLines = 1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        }
-        if (connecting || state.pending) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            StudioBusyIndicator(
+                busy = connecting || state.pending,
+                description = if (connected && state.pending) {
+                    stringResource(R.string.status_switching)
+                } else {
+                    null
+                }
+            )
         }
         if (target == null || showActions) {
             TextButton(onClick = onChooseDevice, enabled = !openingSony) {
@@ -256,12 +268,11 @@ private fun ModeControls(
     state: ProbeState,
     openingSony: Boolean,
     onMode: (AmbientMode) -> Unit,
-    onApplyAmbient: (AmbientSettings) -> Unit
+    onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit
 ) {
     val ready = state.status == ControlStatus.READY
     val enabled = ready && !state.pending && !state.settingsPending && !openingSony
     val colors = MaterialTheme.colorScheme
-    val useColumn = LocalDensity.current.fontScale > 1.3f
     StudioCard {
         Text(
             stringResource(R.string.studio_sound_title),
@@ -272,38 +283,30 @@ private fun ModeControls(
             color = colors.surface,
             border = BorderStroke(1.dp, colors.outlineVariant)
         ) {
-            val group = Modifier.fillMaxWidth().selectableGroup().padding(3.dp)
-            if (useColumn) {
-                Column(group, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AmbientMode.entries.forEach { mode ->
-                        ModeSegment(
-                            mode,
-                            ready && state.mode == mode,
-                            enabled,
-                            onMode,
-                            Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            } else {
-                Row(group, verticalAlignment = Alignment.CenterVertically) {
-                    AmbientMode.entries.forEach { mode ->
-                        val weight = if (mode == AmbientMode.OFF) 0.65f else 1.2f
-                        ModeSegment(
-                            mode,
-                            ready && state.mode == mode,
-                            enabled,
-                            onMode,
-                            Modifier.weight(weight)
-                        )
-                    }
+            Row(
+                Modifier.fillMaxWidth().selectableGroup().padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AmbientMode.entries.forEach { mode ->
+                    ModeSegment(
+                        mode,
+                        ready && state.mode == mode,
+                        enabled,
+                        onMode,
+                        Modifier.weight(1f)
+                    )
                 }
             }
         }
         if (ready && state.mode == AmbientMode.AMBIENT_SOUND) {
             val confirmed = state.ambientSettings
             if (confirmed != null) {
-                AmbientControls(confirmed, enabled, onApplyAmbient)
+                AmbientControls(
+                    confirmed,
+                    enabled,
+                    onApplyAmbient,
+                    settingsIssue = state.settingsIssue
+                )
             } else {
                 Text(stringResource(R.string.headphone_settings_not_read))
             }
@@ -340,19 +343,10 @@ private fun ModeSegment(
             ).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                stringResource(
-                    if (mode ==
-                        AmbientMode.NOISE_CANCELLING
-                    ) {
-                        R.string.studio_anc
-                    } else {
-                        mode.label()
-                    }
-                ),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                textAlign = TextAlign.Center
+            Icon(
+                painterResource(mode.icon()),
+                contentDescription = stringResource(mode.label()),
+                modifier = Modifier.size(24.dp)
             )
         }
     }
