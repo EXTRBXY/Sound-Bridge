@@ -18,11 +18,13 @@ import dev.soundbridge.poc.device.ProbeIssue
 import dev.soundbridge.poc.device.ProbeSelection
 import dev.soundbridge.poc.sony.Xm6Session
 import dev.soundbridge.poc.transport.RfcommTransport
+import dev.soundbridge.poc.update.AppUpdates
 import java.io.IOException
 import kotlinx.coroutines.MainScope
 
 class SoundBridgeApplication : Application() {
     private val scope = MainScope()
+    internal val updates by lazy { AppUpdates(this, scope) }
     private val preferences by lazy { getSharedPreferences("probe_selection", MODE_PRIVATE) }
     private val adapter: BluetoothAdapter? get() = getSystemService(
         BluetoothManager::class.java

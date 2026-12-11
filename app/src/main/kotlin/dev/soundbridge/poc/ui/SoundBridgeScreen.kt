@@ -70,7 +70,8 @@ internal fun SoundBridgeScreen(
     onMode: (AmbientMode) -> Unit,
     onAddCycleTile: () -> Unit,
     onAddPickerTile: () -> Unit,
-    onOpenSony: () -> Unit
+    onOpenSony: () -> Unit,
+    versionSection: @Composable () -> Unit
 ) {
     var showTiles by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showTiles) { showTiles = false }
@@ -114,6 +115,7 @@ internal fun SoundBridgeScreen(
                         ) {
                             Text(stringResource(R.string.open_sony))
                         }
+                        versionSection()
                     }
                 }
             }

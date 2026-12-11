@@ -1,12 +1,15 @@
 package dev.soundbridge.poc.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.StatusBarManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -18,8 +21,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import dev.soundbridge.poc.BuildConfig
 import dev.soundbridge.poc.R
 import dev.soundbridge.poc.SoundBridgeApplication
 import dev.soundbridge.poc.device.DeviceTarget
@@ -28,6 +35,10 @@ import dev.soundbridge.poc.device.ProbeIssue
 import dev.soundbridge.poc.tile.AmbientTileService
 import dev.soundbridge.poc.tile.ModePickerTileService
 import dev.soundbridge.poc.tile.SoundBridgeTileService
+import dev.soundbridge.poc.update.AppUpdates
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class ProbeActivity : ComponentActivity() {
@@ -36,6 +47,20 @@ class ProbeActivity : ComponentActivity() {
     private var openingSony by mutableStateOf(false)
     private var pairedDevices by mutableStateOf<List<DeviceTarget>?>(null)
     private var requestingTile by mutableStateOf(false)
+    private var pendingInstallName: String? = null
+    private val requestInstallAccess = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val name = pendingInstallName
+        pendingInstallName = null
+        if (name != null) {
+            if (packageManager.canRequestPackageInstalls()) {
+                openInstaller(File(cacheDir, "updates/$name"))
+            } else {
+                message(R.string.update_permission_denied)
+            }
+        }
+    }
     private val requestBluetoothPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
@@ -49,6 +74,7 @@ class ProbeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingInstallName = savedInstanceState?.getString("pending_install_name")
         enableEdgeToEdge()
         setContent {
             val state by controller.state.collectAsStateWithLifecycle()
@@ -72,9 +98,29 @@ class ProbeActivity : ComponentActivity() {
                 onAddPickerTile = {
                     addTile(ModePickerTileService::class.java, R.string.mode_picker_tile_label)
                 },
-                onOpenSony = ::handOffToSony
+                onOpenSony = ::handOffToSony,
+                versionSection = {
+                    if (BuildConfig.DEBUG) {
+                        VersionLabel()
+                    } else {
+                        val update by app.updates.state.collectAsStateWithLifecycle()
+                        UpdateSection(
+                            state = update,
+                            allowPrompt = pairedDevices == null,
+                            onCheck = { app.updates.check(manual = true) },
+                            onDismiss = app.updates::dismissPrompt,
+                            onInstall = app.updates::prepareInstall
+                        )
+                    }
+                }
             )
         }
+        if (!BuildConfig.DEBUG) observeUpdates()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pending_install_name", pendingInstallName)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -90,6 +136,69 @@ class ProbeActivity : ComponentActivity() {
     override fun onStop() {
         controller.setSurfaceVisible(this, false)
         super.onStop()
+    }
+
+    private fun observeUpdates() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    while (isActive) {
+                        app.updates.check()
+                        delay(AppUpdates.POLL_INTERVAL_MS)
+                    }
+                }
+                app.updates.state.collect { state ->
+                    val file = state.installRequest ?: return@collect
+                    app.updates.consumeInstallRequest()
+                    requestInstallation(file)
+                }
+            }
+        }
+    }
+
+    // The release manifest declares REQUEST_INSTALL_PACKAGES and debug never calls this method.
+    @SuppressLint("MissingPermission")
+    private fun requestInstallation(file: File) {
+        if (packageManager.canRequestPackageInstalls()) {
+            openInstaller(file)
+            return
+        }
+        pendingInstallName = file.name
+        try {
+            requestInstallAccess.launch(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.fromParts("package", packageName, null)
+                )
+            )
+        } catch (_: ActivityNotFoundException) {
+            pendingInstallName = null
+            message(R.string.update_install_failed)
+        } catch (_: SecurityException) {
+            pendingInstallName = null
+            message(R.string.update_install_failed)
+        }
+    }
+
+    private fun openInstaller(file: File) {
+        if (!file.isFile) {
+            message(R.string.update_install_failed)
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW
+                ).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .apply { clipData = ClipData.newRawUri("APK", uri) }
+            )
+        } catch (_: ActivityNotFoundException) {
+            message(R.string.update_install_failed)
+        } catch (_: SecurityException) {
+            message(R.string.update_install_failed)
+        }
     }
 
     private fun chooseDevice() {

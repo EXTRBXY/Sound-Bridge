@@ -1,0 +1,18 @@
+name: Android SDK 37.0
+description: Install the pinned Android command-line tools and SDK packages used by SoundBridge
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sdk="$RUNNER_TEMP/soundbridge-android"
+        mkdir -p "$sdk/cmdline-tools"
+        curl --fail --silent --show-error --location --retry 3 \
+          https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+          --output "$RUNNER_TEMP/soundbridge-commandlinetools.zip"
+        unzip -q "$RUNNER_TEMP/soundbridge-commandlinetools.zip" -d "$RUNNER_TEMP/soundbridge-commandlinetools"
+        mv "$RUNNER_TEMP/soundbridge-commandlinetools/cmdline-tools" "$sdk/cmdline-tools/latest"
+        sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+        (set +o pipefail; yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null)
+        "$sdkmanager" --sdk_root="$sdk" 'platforms;android-37.0' 'build-tools;36.0.0' 'platform-tools'
+        printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"

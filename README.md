@@ -1,6 +1,6 @@
 # SoundBridge
 
-Офлайн-клиент Android для управления режимами окружающего звука Sony WH-1000XM6. Основной экран MVP использует Jetpack Compose и Material 3. Экран и две плитки Quick Settings управляют наушниками через общий Bluetooth Classic RFCOMM-канал. Целевая конфигурация — WH-1000XM6 и ColorOS 17. Результаты аппаратных проверок отмечаются в [TESTING.md](docs/TESTING.md).
+Android-клиент для управления режимами окружающего звука Sony WH-1000XM6. Управление наушниками работает без интернета. Основной экран MVP использует Jetpack Compose и Material 3. Экран и две плитки Quick Settings управляют наушниками через общий Bluetooth Classic RFCOMM-канал. Целевая конфигурация — WH-1000XM6 и ColorOS 17. Результаты аппаратных проверок отмечаются в [TESTING.md](docs/TESTING.md).
 
 ## Сборка
 
@@ -10,7 +10,7 @@
 .\gradlew.bat check :app:assembleDebug
 ```
 
-На macOS/Linux используйте `bash ./gradlew check :app:assembleDebug`. Команда запускает ktlint, локальные JUnit-тесты и Android Lint, затем собирает APK в `app/build/outputs/apk/debug/app-debug.apk`. `ktlintFormat` исправляет форматирование Kotlin. `check` выполняет те же проверки, что установлены в GitHub Actions. APK остаётся локальным результатом сборки.
+На macOS/Linux используйте `bash ./gradlew check :app:assembleDebug`. Команда запускает ktlint, локальные JUnit-тесты и Android Lint, затем собирает APK в `app/build/outputs/apk/debug/app-debug.apk`. `ktlintFormat` исправляет форматирование Kotlin. GitHub Actions выполняет те же проверки и сохраняет debug APK в артефакте `SoundBridge-debug`. Тег версии запускает сборку подписанного APK для GitHub Releases. [Настройка подписи и выпуск версии](docs/RELEASE.md)
 
 ## Запуск
 
@@ -28,4 +28,5 @@ PoC удерживает сессию, пока открыт экран прил
 - [Исследование и лицензии](docs/RESEARCH.md)
 - [Протокол Sony WH-1000XM6](docs/PROTOCOL.md)
 - [Тестирование](docs/TESTING.md)
+- [Версии, подпись и обновления](docs/RELEASE.md)
 - [Изменения](CHANGELOG.md) и [сторонние компоненты](THIRD_PARTY_NOTICES.md)

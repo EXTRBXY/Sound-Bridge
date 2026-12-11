@@ -42,4 +42,16 @@
     <string name="manual_tile">Откройте быстрые настройки, нажмите кнопку редактирования и добавьте плитку «%1$s».</string>
     <string name="tile_added">Плитка добавлена.</string>
     <string name="tile_exists">Плитка уже добавлена.</string>
+    <string name="app_version">Версия %1$s</string>
+    <string name="update_available">Доступна версия %1$s</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_checking">Проверяем обновления…</string>
+    <string name="update_current">Установлена последняя версия SoundBridge</string>
+    <string name="update_check_failed">Не удалось проверить обновления. Повторите попытку.</string>
+    <string name="update_install">Установить обновление</string>
+    <string name="update_downloading">Скачиваем обновление…</string>
+    <string name="update_download_failed">Не удалось скачать или проверить обновление. Повторите попытку.</string>
+    <string name="update_install_failed">Не удалось открыть установщик. Повторите установку обновления.</string>
+    <string name="update_permission_denied">Для обновления разрешите SoundBridge устанавливать приложения в настройках Android.</string>
+    <string name="update_later">Позже</string>
 </resources>
