@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">SoundBridge PoC</string>
+    <string name="tile_label">SoundBridge</string>
+    <string name="select_device">Choose paired device</string>
+    <string name="connect_device">Connect</string>
+    <string name="disconnect_device">Disconnect controls</string>
+    <string name="return_control">Return control to SoundBridge</string>
+    <string name="open_sony">Open Sony Sound Connect</string>
+    <string name="sony_missing">Sony Sound Connect is unavailable on this phone.</string>
+    <string name="mode_anc">Noise Cancelling</string>
+    <string name="mode_ambient">Ambient Sound</string>
+    <string name="mode_off">Off</string>
+    <string name="mode_unknown">Mode unknown</string>
+    <string name="no_device">No device selected</string>
+    <string name="unnamed_device">Unnamed device</string>
+    <string name="paired_device_label">%1$s · %2$s</string>
+    <string name="need_permission">Allow nearby device access to connect to the headphones.</string>
+    <string name="no_paired_devices">Pair your headphones in Android Bluetooth settings first.</string>
+    <string name="bluetooth_off">Bluetooth is off</string>
+    <string name="bluetooth_settings">Open Bluetooth settings</string>
+    <string name="status_paused">Controls disconnected manually</string>
+    <string name="status_sony">Controls handed to Sony</string>
+    <string name="status_connecting">Connecting and reading mode…</string>
+    <string name="status_switching">Waiting for headset confirmation…</string>
+    <string name="status_connected">Control channel connected</string>
+    <string name="status_disconnected">Control channel disconnected</string>
+    <string name="status_connection_failed">Control connection lost or unavailable</string>
+    <string name="status_timeout">Control channel timed out</string>
+    <string name="status_unsupported">Headset model or protocol format unsupported</string>
+    <string name="status_mode_rejected">Headset reported a different mode</string>
+    <string name="switch_timing">Last confirmed response: %1$d ms</string>
+    <string name="add_tile">Add Quick Settings tile</string>
+    <string name="manual_tile">Open Quick Settings, tap Edit, then add SoundBridge.</string>
+    <string name="tile_added">SoundBridge tile added.</string>
+    <string name="tile_exists">The SoundBridge tile is already added.</string>
+</resources>

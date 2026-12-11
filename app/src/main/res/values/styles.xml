@@ -1,0 +1,3 @@
+<resources>
+    <style name="SoundBridgeTheme" parent="android:style/Theme.Material.Light.NoActionBar" />
+</resources>

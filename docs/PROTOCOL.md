@@ -1,0 +1,29 @@
+# Sony WH-1000XM6 — протокол для PoC
+
+Рабочая спецификация по открытым реализациям. Канал, поля и реакция на команды должны быть подтверждены на целевой паре WH-1000XM6 и ColorOS 17. Сведения о происхождении и лицензиях находятся в [исследовании](RESEARCH.md#реализации-sony).
+
+## Транспорт и кадры
+
+- Bluetooth Classic RFCOMM через Sony SDP UUID `956C7B26-D49A-4BA8-B03F-B17D393CB6E2`. Начать с публичного `BluetoothDevice.createRfcommSocketToServiceRecord(UUID)` и уже сопряжённого устройства. Номер канала из macOS-реализации относится к её наблюдениям. На Android сервис ищется по UUID. BLE и варианты сокета исследуются, если PoC выявит конкретное ограничение. [Android Bluetooth](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices), [Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/PROTOCOL.md#transport), [Earshot](https://github.com/HellzYeahh/earshot/blob/main/app/src/main/kotlin/dev/earshot/bt/SonyLinkFactory.kt)
+- Кадр начинается `0x3E` и заканчивается `0x3C`. После снятия экранирования тело содержит тип (1 байт), sequence (1), длину полезной нагрузки (4, big-endian), payload и контрольную сумму (1). Сумма считается по типу, sequence, длине и payload по модулю 256 до экранирования. Тело экранирует `0x3C`, `0x3D`, `0x3E` парами `3D 2C`, `3D 2D`, `3D 2E`. Валидировать длину и checksum, ограничивать буфер, восстанавливаться на границе кадра, принимать дроблёные и склеенные кадры. [Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/PROTOCOL.md#frame-format), [sony-xm6-web](https://github.com/andersnsouza/sony-xm6-web/blob/main/protocol/codec.py)
+- Для NC/ASM кандидаты на типы — Table 1 `0x0C` и транспортный ACK `0x01`. `0x0E` используется для Table 2, отдельного пространства команд. На входящие data-кадры отправляется ACK без payload с инвертированным битом принятого кадра. Обрабатывать ACK и входящие события независимо от пользовательской очереди. На целевом комплекте сверить порядок и обновление sequence при перемежении ответа, ACK и события. [Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/PROTOCOL.md#sequencing-and-acknowledgement), [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/service/devices/sony/headphones/SonyHeadphonesProtocol.java)
+- Инициализация из референсов начинается с чтения версии протокола. Затем возможны чтение имени и FW, запрос возможностей и GET NC/ASM. Для PoC сократить последовательность до той, которая стабильно подтверждает протокол, модель и актуальный режим. Публиковать готовность после этой синхронизации, а до неё показывать подключение или `Unknown`. [Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/PROTOCOL.md#handshake), [Earshot](https://github.com/HellzYeahh/earshot/blob/main/app/src/main/kotlin/dev/earshot/service/SonySession.kt)
+
+## NC/ASM
+
+| Операция | MDR V2 Table 1 |
+| --- | --- |
+| Чтение | GET `0x66` и тип запроса, для XM6 известен `0x19` |
+| Ответ на чтение | RET `0x67` |
+| Запись | SET `0x68` с параметрами в формате устройства |
+| Событие устройства | NTFY `0x69`, включая изменение режима на наушниках при активной сессии, подлежит проверке в PoC |
+
+Сверка кодов команд и форм параметров. [sony-xm6-web](https://github.com/andersnsouza/sony-xm6-web/blob/main/protocol/constants.py), [Nullpoint NC/ASM](https://github.com/mehrshaad/nullpoint/blob/main/packages/core/src/payloads/ncasm.ts), [Nullpoint обработка событий](https://github.com/mehrshaad/nullpoint/blob/main/packages/core/src/headphones.ts)
+
+- Nullpoint на XM6 FW 3.1.5 получил capability `0x6D` и ответ `0x19` длиной 9 байт. Возможен другой вариант `0x17` длиной 7 байт для моделей с capability `0x6B`. Начальный запрос ориентируется на возможности, последующий SET — на проверенный формат ответа конкретной сессии. Незнакомый тип, длина или комбинация полей переводят управление в `Unknown` или «Недоступно» до синхронизации. [Варианты NC/ASM](https://github.com/mehrshaad/nullpoint/blob/main/PROTOCOL.md#ncasm-has-two-shapes)
+- В обоих описаниях выключенный общий эффект соответствует Off. При включённом эффекте используется поле выбора ANC/Ambient. Nullpoint отдельно декодирует уровень, фокус на голосе, автоматический уровень и чувствительность в `0x19`. В другой реализации последние поля названы иначе. Перед подключением SET к плитке проверить чтение до и после каждого перехода и сохранение остальных настроек с заведомо нестандартными значениями, в том числе при выходе из Ambient и возврате в него. [Парсер Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/packages/core/src/payloads/ncasm.ts), [команды sony-xm6-web](https://github.com/andersnsouza/sony-xm6-web/blob/main/protocol/commands.py)
+- ACK подтверждает приём кадра. Успех пользовательской команды определяется валидным окончательным состоянием с ожидаемым режимом из RET либо NTFY. Промежуточный статус смены режима не завершает операцию. Для первой реализации использовать контрольный GET после SET и параллельно учитывать события. Если фактический итог отличается от цели, показать фактический режим и ошибку команды. При потере подтверждения очистить достоверность и синхронизироваться перед следующей записью. [Read-back в Earshot](https://github.com/HellzYeahh/earshot/blob/main/app/src/main/kotlin/dev/earshot/service/SonySession.kt), [статус в Nullpoint](https://github.com/mehrshaad/nullpoint/blob/main/packages/core/src/payloads/ncasm.ts)
+
+## Что записать с целевого комплекта
+
+Версию FW и сборку ОС, успешную последовательность handshake, тип кадра и форму NC/ASM, подтверждение каждого режима, событие физической кнопки в обоих состояниях панели, сохранность параметров прозрачности, характер ошибок при конкуренции приложений. После теста хранить обезличенные описания сообщений и тестовые примеры. MAC-адреса, имена устройств пользователя и данные полного Bluetooth-трафика в документацию не включать.

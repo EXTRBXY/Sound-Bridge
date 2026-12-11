@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">SoundBridge PoC</string>
+    <string name="tile_label">SoundBridge</string>
+    <string name="select_device">Выбрать сопряжённое устройство</string>
+    <string name="connect_device">Подключить управление</string>
+    <string name="disconnect_device">Отключить управление</string>
+    <string name="return_control">Вернуть управление SoundBridge</string>
+    <string name="open_sony">Открыть Sony Sound Connect</string>
+    <string name="sony_missing">Sony Sound Connect недоступен на этом телефоне.</string>
+    <string name="mode_anc">Шумоподавление</string>
+    <string name="mode_ambient">Прозрачность</string>
+    <string name="mode_off">Выкл.</string>
+    <string name="mode_unknown">Режим неизвестен</string>
+    <string name="no_device">Устройство не выбрано</string>
+    <string name="unnamed_device">Без имени</string>
+    <string name="paired_device_label">%1$s · %2$s</string>
+    <string name="need_permission">Разрешите доступ к устройствам поблизости для подключения наушников.</string>
+    <string name="no_paired_devices">Сначала выполните сопряжение в настройках Bluetooth Android.</string>
+    <string name="bluetooth_off">Bluetooth выключен</string>
+    <string name="bluetooth_settings">Открыть настройки Bluetooth</string>
+    <string name="status_paused">Управление отключено вручную</string>
+    <string name="status_sony">Управление передано Sony</string>
+    <string name="status_connecting">Подключение и чтение режима…</string>
+    <string name="status_switching">Ожидание подтверждения от наушников…</string>
+    <string name="status_connected">Управляющий канал подключён</string>
+    <string name="status_disconnected">Управляющий канал отключён</string>
+    <string name="status_connection_failed">Управляющий канал потерян или недоступен</string>
+    <string name="status_timeout">Управляющий канал не ответил вовремя</string>
+    <string name="status_unsupported">Модель наушников или формат протокола не поддерживается</string>
+    <string name="status_mode_rejected">Наушники сообщили о другом режиме</string>
+    <string name="switch_timing">Последний подтверждённый ответ за %1$d мс</string>
+    <string name="add_tile">Добавить плитку в быстрые настройки</string>
+    <string name="manual_tile">Откройте быстрые настройки, нажмите кнопку редактирования и добавьте SoundBridge.</string>
+    <string name="tile_added">Плитка SoundBridge добавлена.</string>
+    <string name="tile_exists">Плитка SoundBridge уже добавлена.</string>
+</resources>
