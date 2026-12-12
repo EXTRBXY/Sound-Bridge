@@ -70,6 +70,7 @@ class ProbeController(
     private var active: Connection? = null
     private var pressureSurface: Any? = null
     private var pressureGeneration = 0L
+    private var recordPressureSamples = false
     private val sessionLease = Mutex()
     private var lastManualMode: TimeMark? = null
 
@@ -130,9 +131,10 @@ class ProbeController(
         }
     }
 
-    fun setSoundPressureVisible(surface: Any, visible: Boolean) {
-        if (visible && pressureSurface !== surface) {
+    fun setSoundPressureVisible(surface: Any, visible: Boolean, recordSamples: Boolean = true) {
+        if (visible && (pressureSurface !== surface || recordSamples != recordPressureSamples)) {
             pressureSurface = surface
+            recordPressureSamples = recordSamples
             pressureGeneration++
             _state.value = state.value.copy(
                 soundPressure = if (state.value.selection.target?.address in unavailablePressure) {
@@ -143,6 +145,7 @@ class ProbeController(
             )
         } else if (!visible && pressureSurface === surface) {
             pressureSurface = null
+            recordPressureSamples = false
             pressureGeneration++
             _state.value = state.value.copy(soundPressure = null)
         }
@@ -637,7 +640,7 @@ class ProbeController(
         connection.lastPressureRequest = TimeSource.Monotonic.markNow()
         if (active === connection && generation == pressureGeneration) {
             _state.value = state.value.copy(soundPressure = reading)
-            if (reading is SoundPressure.Level) onPressureSample(reading)
+            if (recordPressureSamples && reading is SoundPressure.Level) onPressureSample(reading)
         }
     }
 

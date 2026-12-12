@@ -294,4 +294,19 @@
     <string name="pressure_history_clear">Delete local readings</string>
     <string name="pressure_history_clear_title">Delete the saved readings?</string>
     <string name="pressure_history_clear_note">Only this phone’s saved readings are removed. Headphone settings and Sony’s history are unchanged.</string>
+    <string name="studio_layout_title">Home screen layout</string>
+    <string name="studio_layout_summary">Reorder cards or move them to Settings. The controls stay available.</string>
+    <string name="studio_layout_edit">Edit layout</string>
+    <string name="studio_layout_back_settings">Back to Settings</string>
+    <string name="studio_layout_home_group">On Home</string>
+    <string name="studio_layout_settings_group">Moved to Settings</string>
+    <string name="studio_layout_empty">There are no cards on Home. You can bring them back from Settings.</string>
+    <string name="studio_layout_hide">Move %1$s to Settings</string>
+    <string name="studio_layout_show">Show on Home: %1$s</string>
+    <string name="studio_layout_up">Move %1$s up</string>
+    <string name="studio_layout_down">Move %1$s down</string>
+    <string name="studio_layout_reset">Restore default layout</string>
+    <string name="studio_layout_connection">Connection</string>
+    <string name="studio_layout_ambient">Noise control</string>
+    <string name="studio_layout_equalizer">Equalizer</string>
 </resources>

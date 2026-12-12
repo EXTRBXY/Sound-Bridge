@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,7 +66,7 @@ import io.github.extrbxy.soundbridge.device.ProbeState
 import io.github.extrbxy.soundbridge.device.SafeListeningChange
 import io.github.extrbxy.soundbridge.device.VolumeChannel
 
-private enum class StudioPage { HOME, EQUALIZER, SETTINGS }
+private enum class StudioPage { HOME, EQUALIZER, SETTINGS, LAYOUT }
 
 @Composable
 internal fun SoundBridgeScreen(
@@ -73,6 +74,8 @@ internal fun SoundBridgeScreen(
     pairedDevices: List<DeviceTarget>?,
     openingSony: Boolean,
     requestingTile: Boolean,
+    studioLayout: StudioLayout,
+    onLayout: (StudioLayout) -> Unit,
     onChooseDevice: () -> Unit,
     onDismissDevices: () -> Unit,
     onSelectDevice: (DeviceTarget) -> Unit,
@@ -83,7 +86,7 @@ internal fun SoundBridgeScreen(
     onAddPickerTile: () -> Unit,
     onOpenSony: () -> Unit,
     onOpenSonyGuide: (SonyGuide) -> Unit,
-    onPressureVisible: (Boolean) -> Unit,
+    onPressureVisible: (visible: Boolean, record: Boolean) -> Unit,
     onReadPressure: () -> Unit,
     onLoadSettings: () -> Unit,
     onDsee: (Boolean) -> Unit,
@@ -108,9 +111,36 @@ internal fun SoundBridgeScreen(
     versionSection: @Composable (showDetails: Boolean) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
+    var equalizerOrigin by rememberSaveable { mutableStateOf(StudioPage.HOME) }
+    var layoutOrigin by rememberSaveable { mutableStateOf(StudioPage.SETTINGS) }
     val screenScroll = rememberScrollState()
+    val backPage = when (page) {
+        StudioPage.LAYOUT -> layoutOrigin
+        StudioPage.EQUALIZER -> equalizerOrigin
+        else -> StudioPage.HOME
+    }
     LaunchedEffect(page) { screenScroll.scrollTo(0) }
-    BackHandler(enabled = page != StudioPage.HOME) { page = StudioPage.HOME }
+    BackHandler(enabled = page != StudioPage.HOME) { page = backPage }
+    val card: @Composable (StudioTile, StudioPage) -> Unit = { tile, origin ->
+        when (tile) {
+            StudioTile.CONNECTION -> {
+                DeviceCard(state, openingSony, onChooseDevice, onConnect, onDisconnect)
+            }
+
+            StudioTile.AMBIENT -> ModeControls(state, openingSony, onMode, onApplyAmbient)
+
+            StudioTile.EQUALIZER -> EqualizerOverview(state, onOpen = {
+                equalizerOrigin = origin
+                page = StudioPage.EQUALIZER
+            })
+
+            StudioTile.PRESSURE -> SoundPressureCard(
+                state,
+                { onPressureVisible(it, origin == StudioPage.HOME) },
+                onReadPressure
+            )
+        }
+    }
 
     SoundBridgeTheme {
         Scaffold(
@@ -124,8 +154,13 @@ internal fun SoundBridgeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (page != StudioPage.HOME) {
-                        TextButton(onClick = { page = StudioPage.HOME }) {
-                            Text(stringResource(R.string.back_to_home))
+                        TextButton(onClick = { page = backPage }) {
+                            val label = if (backPage == StudioPage.SETTINGS) {
+                                R.string.studio_layout_back_settings
+                            } else {
+                                R.string.back_to_home
+                            }
+                            Text(stringResource(label))
                         }
                     }
                     when (page) {
@@ -148,10 +183,15 @@ internal fun SoundBridgeScreen(
                                     )
                                 }
                             }
-                            DeviceCard(state, openingSony, onChooseDevice, onConnect, onDisconnect)
-                            ModeControls(state, openingSony, onMode, onApplyAmbient)
-                            EqualizerOverview(state, onOpen = { page = StudioPage.EQUALIZER })
-                            SoundPressureCard(state, onPressureVisible, onReadPressure)
+                            if (studioLayout.visible.isEmpty()) {
+                                StudioLayoutEntry {
+                                    layoutOrigin = StudioPage.HOME
+                                    page = StudioPage.LAYOUT
+                                }
+                            }
+                            for (tile in studioLayout.visible) {
+                                key(tile) { card(tile, StudioPage.HOME) }
+                            }
                         }
 
                         StudioPage.EQUALIZER -> EqualizerSettings(
@@ -160,6 +200,8 @@ internal fun SoundBridgeScreen(
                             onApplyPreset,
                             onApplyBands
                         )
+
+                        StudioPage.LAYOUT -> StudioLayoutEditor(studioLayout, onLayout)
 
                         StudioPage.SETTINGS -> {
                             LifecycleResumeEffect(Unit) {
@@ -170,14 +212,42 @@ internal fun SoundBridgeScreen(
                                 stringResource(R.string.studio_settings),
                                 style = MaterialTheme.typography.headlineMedium
                             )
-                            DeviceCard(
-                                state,
-                                openingSony,
-                                onChooseDevice,
-                                onConnect,
-                                onDisconnect,
-                                showActions = true
-                            )
+                            StudioLayoutEntry {
+                                layoutOrigin = StudioPage.SETTINGS
+                                page = StudioPage.LAYOUT
+                            }
+                            if (studioLayout.hidden.isNotEmpty()) {
+                                Text(
+                                    stringResource(R.string.studio_layout_settings_group),
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                for (tile in studioLayout.hidden) {
+                                    key(tile) {
+                                        if (tile == StudioTile.CONNECTION) {
+                                            DeviceCard(
+                                                state,
+                                                openingSony,
+                                                onChooseDevice,
+                                                onConnect,
+                                                onDisconnect,
+                                                showActions = true
+                                            )
+                                        } else {
+                                            card(tile, StudioPage.SETTINGS)
+                                        }
+                                    }
+                                }
+                            }
+                            if (StudioTile.CONNECTION !in studioLayout.hidden) {
+                                DeviceCard(
+                                    state,
+                                    openingSony,
+                                    onChooseDevice,
+                                    onConnect,
+                                    onDisconnect,
+                                    showActions = true
+                                )
+                            }
                             HeadphoneDetails(state, openingSony, onDsee)
                             ListeningCard(state, openingSony, onListening)
                             SpatialAudioCard(onOpenSoundSettings, onOpenBluetooth)

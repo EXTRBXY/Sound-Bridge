@@ -294,4 +294,19 @@
     <string name="pressure_history_clear">Удалить локальные показания</string>
     <string name="pressure_history_clear_title">Удалить сохранённые показания?</string>
     <string name="pressure_history_clear_note">Удалятся только данные на этом телефоне. Настройки наушников и журнал Sony не изменятся.</string>
+    <string name="studio_layout_title">Раскладка главного экрана</string>
+    <string name="studio_layout_summary">Меняй порядок плиток или переноси их в настройки. Управление останется доступно.</string>
+    <string name="studio_layout_edit">Настроить плитки</string>
+    <string name="studio_layout_back_settings">Назад в настройки</string>
+    <string name="studio_layout_home_group">На главном экране</string>
+    <string name="studio_layout_settings_group">Перенесено в настройки</string>
+    <string name="studio_layout_empty">На главном экране нет плиток. Их можно вернуть из настроек.</string>
+    <string name="studio_layout_hide">Перенести в настройки: %1$s</string>
+    <string name="studio_layout_show">Вернуть на главный: %1$s</string>
+    <string name="studio_layout_up">Выше: %1$s</string>
+    <string name="studio_layout_down">Ниже: %1$s</string>
+    <string name="studio_layout_reset">Восстановить исходную раскладку</string>
+    <string name="studio_layout_connection">Подключение</string>
+    <string name="studio_layout_ambient">Шумоподавление и прозрачность</string>
+    <string name="studio_layout_equalizer">Эквалайзер</string>
 </resources>

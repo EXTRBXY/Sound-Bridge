@@ -21,6 +21,7 @@ import io.github.extrbxy.soundbridge.device.ProbeIssue
 import io.github.extrbxy.soundbridge.device.ProbeSelection
 import io.github.extrbxy.soundbridge.sony.Xm6Session
 import io.github.extrbxy.soundbridge.transport.RfcommTransport
+import io.github.extrbxy.soundbridge.ui.StudioLayoutStore
 import io.github.extrbxy.soundbridge.update.AppUpdates
 import java.io.IOException
 import kotlinx.coroutines.MainScope
@@ -33,6 +34,7 @@ class SoundBridgeApplication : Application() {
                 .show()
         }
     }
+    internal val studioLayout by lazy { StudioLayoutStore(this) }
     internal val pressureJournal by lazy { PressureJournalStore(this, scope) }
     internal val updates by lazy { AppUpdates(this, scope) }
     private val preferences by lazy { getSharedPreferences("probe_selection", MODE_PRIVATE) }

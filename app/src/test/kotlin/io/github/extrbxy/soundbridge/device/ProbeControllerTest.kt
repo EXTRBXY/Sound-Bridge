@@ -328,6 +328,29 @@ class ProbeControllerTest {
     }
 
     @Test
+    fun `a meter moved to settings displays measurements without adding journal samples`() =
+        runTest {
+            val session = FakeSession()
+            val samples = mutableListOf<SoundPressure.Level>()
+            val controller = ProbeController(
+                backgroundScope,
+                selection,
+                {},
+                { null },
+                onPressureSample = { samples += it }
+            ) { session }
+            controller.setSurfaceVisible(screen, true)
+            controller.setSoundPressureVisible(screen, true, recordSamples = false)
+            runCurrent()
+
+            session.pressure.complete(SoundPressure.Level(70))
+            controller.requestSoundPressure(screen)
+            runCurrent()
+            assertEquals(SoundPressure.Level(70), controller.state.value.soundPressure)
+            assertTrue(samples.isEmpty())
+        }
+
+    @Test
     fun `status queries only run in the full app and confirmed values clear on disconnect`() =
         runTest {
             val session = FakeSession()

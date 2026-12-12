@@ -121,6 +121,8 @@ class ProbeActivity : ComponentActivity() {
                 pairedDevices = pairedDevices,
                 openingSony = openingSony,
                 requestingTile = requestingTile,
+                studioLayout = app.studioLayout.layout,
+                onLayout = app.studioLayout::save,
                 onChooseDevice = ::chooseDevice,
                 onDismissDevices = { pairedDevices = null },
                 onSelectDevice = { target ->
@@ -138,7 +140,9 @@ class ProbeActivity : ComponentActivity() {
                 },
                 onOpenSony = ::handOffToSony,
                 onOpenSonyGuide = ::openSonyGuide,
-                onPressureVisible = { controller.setSoundPressureVisible(this, it) },
+                onPressureVisible = { visible, record ->
+                    controller.setSoundPressureVisible(this, visible, record)
+                },
                 onReadPressure = { controller.requestSoundPressure(this) },
                 onLoadSettings = controller::loadSettings,
                 onDsee = controller::setDsee,
