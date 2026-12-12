@@ -305,6 +305,7 @@ class Xm6SessionTest {
         session.readStatus(StatusQuery.VOICE_PROFILE)
         session.readStatus(StatusQuery.VOICE_ENABLED)
         session.readStatus(StatusQuery.VOICE_VOLUME)
+        assertEquals("ru", session.statusUpdates.value.controls.voiceLanguageTag)
         val toggle = ControlChange.Toggle(HeadphoneToggle.VOICE_GUIDANCE, false)
         val volume = ControlChange.VoiceVolume(-2)
         assertEquals(null, session.setControl(toggle))
@@ -313,6 +314,9 @@ class Xm6SessionTest {
         assertTrue(volume.matches(session.statusUpdates.value.controls))
         assertTrue(listOf(0x48, 1, 1) in headset.table2Requests)
         assertTrue(listOf(0x48, 0x20, 0xfe, 1) in headset.table2Requests)
+        headset.notifyStatus(byteArrayOf(0x49, 1, 0), table = 0x0e)
+        runCurrent()
+        assertEquals("ru", session.statusUpdates.value.controls.voiceLanguageTag)
     }
 
     @Test
@@ -357,11 +361,11 @@ class Xm6SessionTest {
             HeadphonePeer("Phone", connected = true, audioSource = true),
             HeadphonePeer("PC", connected = false, audioSource = false)
         )
-        assertEquals(list, session.statusUpdates.value.peers)
+        assertEquals(list, session.statusUpdates.value.peers?.map { it.copy(connectionKey = null) })
         assertTrue(listOf(0x36, 2) in headset.table2Requests)
         headset.notifyStatus(byteArrayOf(0x39, 2, 1, 2), table = 0x0e)
         runCurrent()
-        assertEquals(list, session.statusUpdates.value.peers)
+        assertEquals(list, session.statusUpdates.value.peers?.map { it.copy(connectionKey = null) })
         headset.notifyStatus(byteArrayOf(0x39, 2, 0, 0), table = 0x0e)
         runCurrent()
         assertEquals(emptyList<HeadphonePeer>(), session.statusUpdates.value.peers)
@@ -509,6 +513,154 @@ class Xm6SessionTest {
         assertEquals(false, unsupported.powerOff { error("Power off is not supported") })
     }
 
+    @Test
+    fun `source switch only addresses the current peer and waits for device list readback`() =
+        runTest {
+            val headset = ScriptedHeadset(
+                supportsTable2 = true,
+                supportsPeers = true,
+                supportsSourceSwitch = true
+            )
+            val session = Xm6Session(headset)
+            backgroundScope.launch { session.monitor {} }
+            session.synchronize()
+            session.readStatus(StatusQuery.VOICE_PROFILE)
+            session.readStatus(StatusQuery.PEERS)
+            val key = requireNotNull(session.statusUpdates.value.peers?.last()?.sourceKey)
+            assertTrue(key != "00:00:00:00:00:02")
+            headset.applyControls = false
+            assertEquals(SettingsIssue.REJECTED, session.switchSource(key))
+            assertEquals(true, session.statusUpdates.value.peers?.first()?.audioSource)
+            headset.applyControls = true
+            assertEquals(null, session.switchSource(key))
+            assertEquals(true, session.statusUpdates.value.peers?.last()?.audioSource)
+            assertEquals(
+                listOf(0x3c, 1) + "00:00:00:00:00:02".encodeToByteArray().map(Byte::unsigned),
+                headset.table2Requests.last { it.first() == 0x3c }
+            )
+
+            headset.secondSourcePresent = false
+            assertEquals(SettingsIssue.UNAVAILABLE, session.switchSource(key))
+            assertEquals(2, headset.table2Requests.count { it.first() == 0x3c })
+        }
+
+    @Test
+    fun `connecting a saved peer is one Classic request with device readback`() = runTest {
+        val headset = ScriptedHeadset(
+            supportsTable2 = true,
+            supportsControls = true,
+            supportsStatus = true,
+            supportsPriority = true,
+            supportsMedia = true,
+            supportsPeers = true
+        )
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        for (query in listOf(
+            StatusQuery.CODEC,
+            StatusQuery.VOICE_PROFILE,
+            StatusQuery.GENERAL_2_PROFILE,
+            StatusQuery.GENERAL_2_STATE,
+            StatusQuery.MEDIA_STATE,
+            StatusQuery.PEERS
+        )) {
+            session.readStatus(query)
+        }
+        val key = requireNotNull(session.statusUpdates.value.peers?.last()?.connectionKey)
+        assertTrue(key != "00:00:00:00:00:02")
+        val expected = listOf(0x3c, 2, 1) +
+            "00:00:00:00:00:02".encodeToByteArray().map(Byte::unsigned)
+
+        headset.inCall = true
+        assertEquals(SettingsIssue.UNAVAILABLE, session.connectPeer(key) { true })
+        assertTrue(headset.table2Requests.none { it.first() == 0x3c })
+        headset.inCall = false
+        session.readStatus(StatusQuery.MEDIA_STATE)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.connectPeer(key) { false })
+        assertTrue(headset.table2Requests.none { it.first() == 0x3c })
+        headset.applyControls = false
+        assertEquals(SettingsIssue.PEER_UNVERIFIED, session.connectPeer(key) { true })
+        assertEquals(listOf(expected), headset.table2Requests.filter { it.first() == 0x3c })
+        assertEquals(false, session.statusUpdates.value.peers?.last()?.connected)
+
+        headset.applyControls = true
+        assertEquals(null, session.connectPeer(key) { true })
+        val connected = requireNotNull(session.statusUpdates.value.peers?.last())
+        assertEquals(key, connected.connectionKey)
+        assertEquals(true, connected.connected)
+        assertEquals(false, connected.audioSource)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.connectPeer(key) { true })
+        assertEquals(
+            listOf(expected, expected),
+            headset.table2Requests.filter {
+                it.first() == 0x3c
+            }
+        )
+    }
+
+    @Test
+    fun `Classic pairing is user initiated and confirmation uses state not ACK`() = runTest {
+        val headset = ScriptedHeadset(
+            supportsTable2 = true,
+            supportsStatus = true,
+            supportsPeers = true
+        )
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.VOICE_PROFILE)
+        session.readStatus(StatusQuery.PAIRING_MODE)
+        assertEquals(false, session.statusUpdates.value.pairingMode)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.startClassicPairing())
+        assertTrue(headset.table2Requests.none { it.first() == 0x34 })
+
+        session.readStatus(StatusQuery.CODEC)
+        headset.applyControls = false
+        assertEquals(SettingsIssue.REJECTED, session.startClassicPairing())
+        assertEquals(false, session.statusUpdates.value.pairingMode)
+        headset.applyControls = true
+        assertEquals(null, session.startClassicPairing())
+        assertEquals(true, session.statusUpdates.value.pairingMode)
+        assertEquals(null, session.startClassicPairing())
+        assertEquals(
+            List(2) { listOf(0x34, 2, 1, 0) },
+            headset.table2Requests.filter { it.first() == 0x34 }
+        )
+        headset.notifyStatus(byteArrayOf(0x35, 2, 0, 0), table = 0x0e)
+        runCurrent()
+        assertEquals(false, session.statusUpdates.value.pairingMode)
+    }
+
+    @Test
+    fun `pairing does not write when headset is using LE Audio`() = runTest {
+        val headset = ScriptedHeadset(
+            supportsTable2 = true,
+            supportsStatus = true,
+            supportsPeers = true
+        ).apply { activeCodec = 0x30 }
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.VOICE_PROFILE)
+        session.readStatus(StatusQuery.CODEC)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.startClassicPairing())
+        assertTrue(headset.table2Requests.none { it.first() == 0x34 })
+    }
+
+    @Test
+    fun `self voice toggle preserves both dedicated call volume bytes`() = runTest {
+        val headset = ScriptedHeadset(supportsControls = true, supportsCallMonitor = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.CALL_MONITOR)
+        val change = ControlChange.Toggle(HeadphoneToggle.SIDETONE, false)
+        assertEquals(null, session.setControl(change))
+        assertEquals(listOf(listOf(0xf8, 8, 1, 3, 5)), headset.controlWrites)
+        assertTrue(change.matches(session.statusUpdates.value.controls))
+    }
+
     private class ScriptedHeadset(
         private val supportsTable2: Boolean = false,
         private val supportsStatus: Boolean = false,
@@ -518,7 +670,9 @@ class Xm6SessionTest {
         private val supportsPeers: Boolean = false,
         private val supportsPriority: Boolean = false,
         private val supportsListening: Boolean = false,
-        private val supportsPowerOff: Boolean = false
+        private val supportsPowerOff: Boolean = false,
+        private val supportsSourceSwitch: Boolean = false,
+        private val supportsCallMonitor: Boolean = false
     ) : ByteTransport {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         private var replySequence = 0
@@ -529,11 +683,17 @@ class Xm6SessionTest {
         var ignoreEqualizerCapability = false
         var applyEqualizer = false
         var equalizerReads = 0
+        var activeCodec: Byte = 0x10
+        private var pairingMode: Byte = 0
+        var secondSourcePresent = true
+        private var sourceSlot: Byte = 1
+        private var extraPeerConnected = false
         var applyControls = true
         val controlWrites = mutableListOf<List<Int>>()
         private val namedSettings = mutableMapOf(0xd1 to 0, 0xd2 to 0, 0xd4 to 1)
         private val systemSettings = mutableMapOf(
             1 to byteArrayOf(0),
+            0x08 to byteArrayOf(0, 3, 5),
             0x0f to byteArrayOf(1),
             0x0c to byteArrayOf(1, 1)
         )
@@ -580,6 +740,7 @@ class Xm6SessionTest {
                             add(0x52)
                             if (supportsVoice) add(0x42)
                             if (supportsPeers) add(0x33)
+                            if (supportsSourceSwitch) add(0x31)
                         }
                         reply(
                             byteArrayOf(0x07, 0, features.size.toByte()) +
@@ -588,11 +749,37 @@ class Xm6SessionTest {
                         )
                     }
 
-                    0x36 -> reply(
-                        byteArrayOf(0x37, 2, 2) + peer("Phone", 1) +
-                            peer("PC", 0) + byteArrayOf(1),
-                        table = 0x0e
-                    )
+                    0x32 -> reply(byteArrayOf(0x33, 2, pairingMode, 0), table = 0x0e)
+
+                    0x34 -> if (applyControls) pairingMode = frame.payload[2]
+
+                    0x36 -> {
+                        val second = if (extraPeerConnected ||
+                            (supportsSourceSwitch && secondSourcePresent)
+                        ) {
+                            2
+                        } else {
+                            0
+                        }
+                        val source = if (secondSourcePresent) sourceSlot else 1
+                        reply(
+                            byteArrayOf(0x37, 2, 2) + peer("Phone", 1, 1) +
+                                peer("PC", second, 2) + byteArrayOf(source),
+                            table = 0x0e
+                        )
+                    }
+
+                    0x3c -> {
+                        if (frame.payload[1].unsigned() == 1) {
+                            assertEquals("00:00:00:00:00:02", frame.payload.decodeToString(2))
+                            if (applyControls) sourceSlot = 2
+                        } else {
+                            assertEquals(2, frame.payload[1].unsigned())
+                            assertEquals(1, frame.payload[2].unsigned())
+                            assertEquals("00:00:00:00:00:02", frame.payload.decodeToString(3))
+                            if (applyControls) extraPeerConnected = true
+                        }
+                    }
 
                     0x46 -> when (frame.payload[1].unsigned()) {
                         1 -> reply(byteArrayOf(0x47, 1, voiceEnabled, 0x0a), table = 0x0e)
@@ -640,6 +827,7 @@ class Xm6SessionTest {
                         if (supportsPriority) addAll(listOf(0xe3, 0xe7))
                         if (supportsListening) addAll(listOf(0xeb, 0xe5))
                         if (supportsPowerOff) add(0x23)
+                        if (supportsCallMonitor) add(0xf8)
                     }
                     reply(
                         byteArrayOf(0x07, 0, features.size.toByte()) +
@@ -677,7 +865,7 @@ class Xm6SessionTest {
                     reply(byteArrayOf(0x23, 8, 64, 1, 10))
                 }
 
-                0x12 -> reply(byteArrayOf(0x13, 2, 0x10))
+                0x12 -> reply(byteArrayOf(0x13, 2, activeCodec))
 
                 0xe2 -> reply(byteArrayOf(0xe3.toByte(), 1, 0))
 
@@ -808,8 +996,8 @@ class Xm6SessionTest {
 
         suspend fun notifyStatus(payload: ByteArray, table: Int = 0x0c) = reply(payload, table)
 
-        private fun peer(name: String, slot: Int): ByteArray =
-            "00:00:00:00:00:00".encodeToByteArray() +
+        private fun peer(name: String, slot: Int, addressSuffix: Int): ByteArray =
+            "00:00:00:00:00:0$addressSuffix".encodeToByteArray() +
                 byteArrayOf(slot.toByte(), 0, 0, 0, name.length.toByte()) + name.encodeToByteArray()
 
         private suspend fun reply(payload: ByteArray, table: Int = 0x0c) {

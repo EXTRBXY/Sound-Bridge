@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
+import io.github.extrbxy.soundbridge.device.AudioCodec
 import io.github.extrbxy.soundbridge.device.ConnectionPriority
 import io.github.extrbxy.soundbridge.device.ControlStatus
 import io.github.extrbxy.soundbridge.device.HeadphoneToggle
@@ -25,6 +26,7 @@ import io.github.extrbxy.soundbridge.device.LinkChange
 import io.github.extrbxy.soundbridge.device.MediaAction
 import io.github.extrbxy.soundbridge.device.ProbeState
 import io.github.extrbxy.soundbridge.device.VolumeChannel
+import io.github.extrbxy.soundbridge.device.canConnectPeer
 import io.github.extrbxy.soundbridge.device.canWrite
 import kotlin.math.roundToInt
 
@@ -34,7 +36,9 @@ internal fun MediaAndConnectionCards(
     openingSony: Boolean,
     onAction: (MediaAction) -> Unit,
     onVolume: (VolumeChannel, Int) -> Unit,
-    onLinkChange: (LinkChange) -> Unit
+    onLinkChange: (LinkChange) -> Unit,
+    onSource: (String) -> Unit,
+    onConnectPeer: (String) -> Unit
 ) {
     if (state.status != ControlStatus.READY) return
     val enabled = !state.pending && !openingSony
@@ -128,6 +132,22 @@ internal fun MediaAndConnectionCards(
                         else -> R.string.peer_paired
                     }
                     Text(stringResource(label, name))
+                    val connectionKey = device.connectionKey
+                    if (!device.connected && connectionKey != null &&
+                        state.headphoneStatus.canConnectPeer()
+                    ) {
+                        TextButton(onClick = { onConnectPeer(connectionKey) }, enabled = enabled) {
+                            Text(stringResource(R.string.peer_connect_action, name))
+                        }
+                    }
+                    val key = device.sourceKey
+                    if (key != null && !device.audioSource && peers.count { it.connected } >= 2 &&
+                        media.inCall != true && state.headphoneStatus.codec != AudioCodec.LC3
+                    ) {
+                        TextButton(onClick = { onSource(key) }, enabled = enabled) {
+                            Text(stringResource(R.string.peer_choose_source, name))
+                        }
+                    }
                 }
             }
         }

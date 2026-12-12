@@ -25,6 +25,7 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
 
     private val pause = Query(0xf6, 0xf7, 0x01)
     private val gestures = Query(0xf6, 0xf7, 0x0f)
+    private val callMonitor = Query(0xf6, 0xf7, 0x08)
     private val talking = Query(0xf6, 0xf7, 0x0c)
     private val conversation = Query(0xfa, 0xfb, 0x0c)
     private val cycle = Query(NC_ASM_GET, NC_ASM_RET, 0x30)
@@ -37,6 +38,7 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
         StatusQuery.CONVERSATION_OPTIONS -> conversation.takeIf { 0xfc in features }
         StatusQuery.BUTTON_CYCLE -> cycle.takeIf { 0x69 in features }
         StatusQuery.AUTO_POWER -> power.takeIf { 0x25 in features }
+        StatusQuery.CALL_MONITOR -> callMonitor.takeIf { 0xf8 in features }
         StatusQuery.GENERAL_1_PROFILE -> slotProfile(0xd1)
         StatusQuery.GENERAL_2_PROFILE -> slotProfile(0xd2)
         StatusQuery.GENERAL_3_PROFILE -> slotProfile(0xd3)
@@ -53,8 +55,13 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
 
     fun query(change: ControlChange): Query? = when (change) {
         is ControlChange.Toggle -> when (change.setting) {
-            HeadphoneToggle.TOUCH, HeadphoneToggle.SIDETONE ->
-                slots.entries.firstOrNull { it.value == change.setting }?.key?.let(::slotState)
+            HeadphoneToggle.TOUCH, HeadphoneToggle.SIDETONE -> {
+                if (change.setting == HeadphoneToggle.SIDETONE && 0xf8 in features) {
+                    callMonitor
+                } else {
+                    slots.entries.firstOrNull { it.value == change.setting }?.key?.let(::slotState)
+                }
+            }
 
             HeadphoneToggle.AUTO_PAUSE -> query(StatusQuery.AUTO_PAUSE)
 
@@ -98,6 +105,9 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
             }
 
             0xf7, 0xf9 -> when {
+                inquiry == callMonitor.inquiry && payload.size == 5 && 0xf8 in features ->
+                    toggle(before, HeadphoneToggle.SIDETONE, payload[2])
+
                 inquiry == pause.inquiry && payload.size == 3 && 0xf1 in features ->
                     toggle(before, HeadphoneToggle.AUTO_PAUSE, payload[2])
 
@@ -179,8 +189,7 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
         return read.copyOf().apply {
             when (change) {
                 is ControlChange.Toggle -> {
-                    val general =
-                        change.setting in setOf(HeadphoneToggle.TOUCH, HeadphoneToggle.SIDETONE)
+                    val general = route.reply == 0xd7
                     this[0] = if (general) 0xd8.toByte() else 0xf8.toByte()
                     this[if (general) 3 else 2] = if (change.enabled) 0 else 1
                 }
@@ -221,8 +230,15 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
         }
         if (!voiceSupported || (command != 0x47 && command != 0x49)) return before
         return when {
-            inquiry == 1 && (payload.size == 4 || (command == 0x49 && payload.size == 3)) ->
-                toggle(before, HeadphoneToggle.VOICE_GUIDANCE, payload[2])
+            inquiry == 1 && (payload.size == 4 || (command == 0x49 && payload.size == 3)) -> {
+                if (payload[2].unsigned() > 1) return before
+                val updated = toggle(before, HeadphoneToggle.VOICE_GUIDANCE, payload[2])
+                if (payload.size == 4) {
+                    updated.copy(voiceLanguageTag = voiceLanguages[payload[3].unsigned()])
+                } else {
+                    updated
+                }
+            }
 
             inquiry == 0x20 && payload.size == 3 ->
                 payload[2].toInt().takeIf { it in -2..2 }?.let { before.copy(voiceVolume = it) }
@@ -258,8 +274,12 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
         }
         val setting = when (payload.decodeToString(5, subjectEnd)) {
             "TOUCH_PANEL_SETTING" -> HeadphoneToggle.TOUCH
-            "SIDETONE_SETTING" -> HeadphoneToggle.SIDETONE
+
+            "SIDETONE_SETTING" -> HeadphoneToggle.SIDETONE.takeUnless { 0xf8 in features }
+                ?: return
+
             "MULTIPOINT_SETTING" -> HeadphoneToggle.MULTIPOINT
+
             else -> return
         }
         if (setting !in slots.values) slots[inquiry] = setting
@@ -277,6 +297,11 @@ internal class Xm6Controls(private val features: Set<Int>, private val supportsT
 
     companion object {
         val notifications = setOf(0xd9, 0xf9, 0xfd, 0x29, NC_ASM_NOTIFY)
+        private val voiceLanguages = mapOf(
+            0x01 to "en", 0x02 to "fr", 0x03 to "de", 0x04 to "es", 0x05 to "it",
+            0x06 to "pt", 0x07 to "nl", 0x08 to "sv", 0x09 to "fi", 0x0a to "ru",
+            0x0b to "ja", 0x0d to "pt-BR", 0x0f to "ko", 0x10 to "tr", 0xf0 to "zh"
+        )
         private val supportedPowerFields = setOf(0, 1, 2, 3, 4, 0x10, 0x11)
     }
 }

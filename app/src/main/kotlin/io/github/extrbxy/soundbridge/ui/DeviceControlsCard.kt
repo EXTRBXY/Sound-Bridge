@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +32,7 @@ import io.github.extrbxy.soundbridge.device.ConversationTimeout
 import io.github.extrbxy.soundbridge.device.HeadphoneToggle
 import io.github.extrbxy.soundbridge.device.PowerMode
 import io.github.extrbxy.soundbridge.device.ProbeState
+import java.util.Locale
 
 @Composable
 internal fun DeviceControlsCard(
@@ -56,6 +58,14 @@ internal fun DeviceControlsCard(
                 SettingSwitch(setting.label(), value, enabled) {
                     onChange(ControlChange.Toggle(setting, it))
                 }
+            }
+            settings.voiceLanguageTag?.let { tag ->
+                val locale = LocalConfiguration.current.locales[0]
+                val language = Locale.forLanguageTag(tag).getDisplayName(locale)
+                Text(
+                    stringResource(R.string.voice_language_current, language),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             settings.voiceVolume?.let { volume ->
                 Choice(

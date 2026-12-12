@@ -18,4 +18,10 @@ data class HeadphoneMedia(
         volume(channel) != null && inCall == (channel == VolumeChannel.CALL)
 }
 
-data class HeadphonePeer(val name: String, val connected: Boolean, val audioSource: Boolean)
+data class HeadphonePeer(
+    val name: String,
+    val connected: Boolean,
+    val audioSource: Boolean,
+    val sourceKey: String? = null,
+    val connectionKey: String? = null
+)

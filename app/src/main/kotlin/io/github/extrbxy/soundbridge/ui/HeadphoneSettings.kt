@@ -94,6 +94,7 @@ internal fun SettingsFeedback(state: ProbeState) {
         SettingsIssue.REJECTED -> R.string.headphone_settings_rejected
         SettingsIssue.FAILED -> R.string.headphone_settings_failed
         SettingsIssue.LINK_UNVERIFIED -> R.string.link_unverified
+        SettingsIssue.PEER_UNVERIFIED -> R.string.peer_connect_unverified
         SettingsIssue.POWER_UNVERIFIED -> R.string.power_unverified
         null -> return
     }

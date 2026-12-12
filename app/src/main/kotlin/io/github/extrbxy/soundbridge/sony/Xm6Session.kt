@@ -9,6 +9,7 @@ import io.github.extrbxy.soundbridge.device.DeviceSession
 import io.github.extrbxy.soundbridge.device.EqualizerState
 import io.github.extrbxy.soundbridge.device.HeadphoneControls
 import io.github.extrbxy.soundbridge.device.HeadphoneMedia
+import io.github.extrbxy.soundbridge.device.HeadphonePeer
 import io.github.extrbxy.soundbridge.device.HeadphoneStatus
 import io.github.extrbxy.soundbridge.device.HeadphoneToggle
 import io.github.extrbxy.soundbridge.device.LinkChange
@@ -21,6 +22,8 @@ import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.StatusQuery
 import io.github.extrbxy.soundbridge.device.UnsupportedDeviceException
 import io.github.extrbxy.soundbridge.device.VolumeChannel
+import io.github.extrbxy.soundbridge.device.canConnectPeer
+import io.github.extrbxy.soundbridge.device.canStartClassicPairing
 import io.github.extrbxy.soundbridge.device.clear
 import io.github.extrbxy.soundbridge.device.isAvailable
 import io.github.extrbxy.soundbridge.device.matches
@@ -207,15 +210,9 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
                 readStatusParam(Xm6Media.GET_VOLUME, inquiry, Xm6Media.RET_VOLUME)
             }
 
-            StatusQuery.PEERS -> {
-                val inquiry = peers.inquiry ?: return
-                exchange(
-                    byteArrayOf(Xm6Peers.GET.toByte(), inquiry.toByte()),
-                    Xm6Peers.RET,
-                    optionalReply = true,
-                    table = TABLE_2
-                )
-            }
+            StatusQuery.PEERS -> readPeers()
+
+            StatusQuery.PAIRING_MODE -> readPairingMode()
 
             StatusQuery.BGM_MODE, StatusQuery.CINEMA_MODE -> {
                 val inquiry = if (query == StatusQuery.BGM_MODE) {
@@ -387,6 +384,94 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
             valid = true
         }
         return if (valid) SettingsIssue.REJECTED else SettingsIssue.UNAVAILABLE
+    }
+
+    override suspend fun startClassicPairing(): SettingsIssue? {
+        check(initialized)
+        val before = readPairingMode() ?: return SettingsIssue.UNAVAILABLE
+        if (before) return null
+        if (!status.value.canStartClassicPairing()) return SettingsIssue.UNAVAILABLE
+        val packet = peers.pairingPacket() ?: return SettingsIssue.UNAVAILABLE
+        exchange(packet, responseCommand = null, table = TABLE_2)
+        return confirmMedia(::readPairingMode) { it }
+    }
+
+    private suspend fun readPairingMode(): Boolean? {
+        val inquiry = peers.pairingInquiry ?: return null
+        val response = exchange(
+            byteArrayOf(Xm6Peers.GET_PAIRING.toByte(), inquiry.toByte()),
+            Xm6Peers.RET_PAIRING,
+            optionalReply = true,
+            table = TABLE_2
+        ) ?: return null
+        return peers.pairingStatus(response)
+    }
+
+    override suspend fun switchSource(key: String): SettingsIssue? {
+        check(initialized)
+        val devices = readPeers() ?: return SettingsIssue.UNAVAILABLE
+        val target = devices.firstOrNull { it.connected && it.sourceKey == key }
+            ?: return SettingsIssue.UNAVAILABLE
+        if (target.audioSource) return null
+        val latest = status.value.peers ?: return SettingsIssue.UNAVAILABLE
+        if (latest.any { it.sourceKey == key && it.audioSource }) return null
+        if (latest.none { it.connected && it.sourceKey == key } ||
+            latest.count { it.connected } < 2 || status.value.codec == AudioCodec.LC3 ||
+            status.value.media.inCall == true
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val payload = peers.sourcePacket(key) ?: return SettingsIssue.UNAVAILABLE
+        exchange(payload, responseCommand = null, table = TABLE_2)
+        return confirmMedia({ readPeers()?.firstOrNull { it.sourceKey == key } }) {
+            it.audioSource
+        }
+    }
+
+    override suspend fun connectPeer(key: String, onWriteStarted: () -> Boolean): SettingsIssue? {
+        check(initialized)
+        val player = media.player ?: return SettingsIssue.UNAVAILABLE
+        val visible = status.value
+        if (!visible.canConnectPeer() || visible.peers?.any {
+                !it.connected && it.connectionKey == key
+            } != true
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        if (readMultipoint(true)?.matches != true || readPlayer(player)?.inCall != false) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val fresh = readPeers() ?: return SettingsIssue.UNAVAILABLE
+        if (fresh.any { it.connectionKey == key && it.connected }) return null
+        val latest = status.value
+        if (!latest.canConnectPeer() || fresh.count { it.connected } != 1 ||
+            fresh.none { it.connectionKey == key && !it.connected } ||
+            latest.peers?.any { it.connectionKey == key && !it.connected } != true
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val payload = peers.connectPacket(key) ?: return SettingsIssue.UNAVAILABLE
+        if (!onWriteStarted()) return SettingsIssue.UNAVAILABLE
+        exchange(payload, responseCommand = null, table = TABLE_2)
+        // Connection may take a few seconds. Only query; never retry the write.
+        repeat(5) { attempt ->
+            if (attempt != 0) delay(500)
+            val actual = readPeers()?.firstOrNull { it.connectionKey == key }
+            if (actual?.connected == true) return null
+        }
+        // A powered-off peer can remain paired without accepting the connection.
+        return SettingsIssue.PEER_UNVERIFIED
+    }
+
+    private suspend fun readPeers(): List<HeadphonePeer>? {
+        val inquiry = peers.inquiry ?: return null
+        val reply = exchange(
+            byteArrayOf(Xm6Peers.GET.toByte(), inquiry.toByte()),
+            Xm6Peers.RET,
+            optionalReply = true,
+            table = TABLE_2
+        ) ?: return null
+        return peers.parse(reply, commit = false)
     }
 
     override suspend fun powerOff(onWriteStarted: () -> Boolean): Boolean {
@@ -618,7 +703,7 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
                 )
             }
             if (frame.type == TABLE_2 &&
-                (matchedResponse || command == 0x49 || command == Xm6Peers.EVENT)
+                (matchedResponse || command in tableTwoStatusEvents)
             ) {
                 bindPeerCapabilities(frame.payload)
                 val list = peers.parse(frame.payload)
@@ -629,7 +714,8 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
                 )
                 status.value = currentStatus.copy(
                     controls = refreshed,
-                    peers = list ?: currentStatus.peers
+                    peers = list ?: currentStatus.peers,
+                    pairingMode = peers.pairingStatus(frame.payload) ?: currentStatus.pairingMode
                 )
             }
         }
@@ -700,6 +786,7 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         private const val ACK = 0x01
         private const val TABLE_1 = 0x0c
         private const val TABLE_2 = 0x0e
+        private val tableTwoStatusEvents = setOf(0x49, Xm6Peers.EVENT, Xm6Peers.EVENT_PAIRING)
         private val generalProfiles = listOf(
             StatusQuery.GENERAL_1_PROFILE,
             StatusQuery.GENERAL_2_PROFILE,

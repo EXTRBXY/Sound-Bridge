@@ -59,6 +59,13 @@ interface DeviceSession : Closeable {
     suspend fun setVolume(channel: VolumeChannel, value: Int): SettingsIssue? =
         SettingsIssue.UNAVAILABLE
 
+    suspend fun startClassicPairing(): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
+    suspend fun switchSource(key: String): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
+    suspend fun connectPeer(key: String, onWriteStarted: () -> Boolean): SettingsIssue? =
+        SettingsIssue.UNAVAILABLE
+
     suspend fun powerOff(onWriteStarted: () -> Boolean): Boolean = false
 
     suspend fun setListening(change: ListeningChange): SettingsIssue? = SettingsIssue.UNAVAILABLE

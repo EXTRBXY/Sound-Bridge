@@ -24,7 +24,8 @@ data class HeadphoneControls(
     val timeout: ConversationTimeout? = null,
     val powerMode: PowerMode? = null,
     val buttonCycle: ButtonCycle? = null,
-    val voiceVolume: Int? = null
+    val voiceVolume: Int? = null,
+    val voiceLanguageTag: String? = null
 )
 
 sealed interface ControlChange {

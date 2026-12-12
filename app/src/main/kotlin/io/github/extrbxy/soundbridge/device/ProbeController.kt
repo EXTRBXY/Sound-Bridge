@@ -200,6 +200,37 @@ class ProbeController(
         }
     }
 
+    fun startClassicPairing() {
+        val current = state.value
+        if (statusSurfaces.isNotEmpty() && current.status == ControlStatus.READY &&
+            current.headphoneStatus.canStartClassicPairing()
+        ) {
+            enqueue(Command.Pairing)
+        }
+    }
+
+    fun switchSource(key: String) {
+        val current = state.value.headphoneStatus
+        val devices = current.peers ?: return
+        if (current.codec != AudioCodec.LC3 && current.media.inCall != true &&
+            devices.count { it.connected } >= 2 &&
+            devices.any { it.connected && !it.audioSource && it.sourceKey == key }
+        ) {
+            enqueue(Command.Source(key))
+        }
+    }
+
+    fun connectPeer(key: String) {
+        val current = state.value
+        val headphones = current.headphoneStatus
+        if (statusSurfaces.isNotEmpty() && current.status == ControlStatus.READY &&
+            headphones.canConnectPeer() &&
+            headphones.peers?.any { !it.connected && it.connectionKey == key } == true
+        ) {
+            enqueue(Command.ConnectPeer(key))
+        }
+    }
+
     fun powerOffHeadphones() {
         val current = state.value
         if (statusSurfaces.isNotEmpty() && current.status == ControlStatus.READY &&
@@ -614,6 +645,20 @@ class ProbeController(
                 }
             }
 
+            Command.Pairing -> {
+                if (statusSurfaces.isEmpty()) {
+                    SettingsIssue.UNAVAILABLE
+                } else {
+                    session.startClassicPairing()
+                }
+            }
+
+            is Command.Source -> session.switchSource(command.key)
+
+            is Command.ConnectPeer -> session.connectPeer(command.key) {
+                statusSurfaces.isNotEmpty() && active === connection
+            }
+
             Command.PowerOff -> {
                 val acknowledged = session.powerOff {
                     if (statusSurfaces.isNotEmpty() && active === connection) {
@@ -719,11 +764,17 @@ class ProbeController(
 
         data object PowerOff : Command
 
+        data object Pairing : Command
+
         data class Dsee(val auto: Boolean) : Command
 
         data class Control(val change: ControlChange) : Command
 
         data class Link(val change: LinkChange) : Command
+
+        data class Source(val key: String) : Command
+
+        data class ConnectPeer(val key: String) : Command
 
         data class Listening(val change: ListeningChange) : Command
 

@@ -99,6 +99,7 @@ class ProbeActivity : ComponentActivity() {
                     addTile(ModePickerTileService::class.java, R.string.mode_picker_tile_label)
                 },
                 onOpenSony = ::handOffToSony,
+                onOpenSonyGuide = ::openSonyGuide,
                 onPressureVisible = { controller.setSoundPressureVisible(this, it) },
                 onReadPressure = { controller.requestSoundPressure(this) },
                 onLoadSettings = controller::loadSettings,
@@ -107,6 +108,11 @@ class ProbeActivity : ComponentActivity() {
                 onMediaAction = controller::controlMedia,
                 onVolume = controller::setVolume,
                 onLinkChange = controller::changeLinkSetting,
+                onPlaybackSource = controller::switchSource,
+                onConnectPeer = controller::connectPeer,
+                onPairingMode = controller::startClassicPairing,
+                onOpenBluetooth = ::openBluetoothSettings,
+                onOpenSoundSettings = ::openSoundSettings,
                 onListening = controller::changeListening,
                 onPowerOff = controller::powerOffHeadphones,
                 onControlsVisible = { controller.setHeadphoneControlsVisible(this, it) },
@@ -239,15 +245,34 @@ class ProbeActivity : ComponentActivity() {
 
     private fun showPairingSettings(reason: Int) {
         AlertDialog.Builder(this).setMessage(reason)
-            .setPositiveButton(R.string.bluetooth_settings) { _, _ ->
-                try {
-                    startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                } catch (_: ActivityNotFoundException) {
-                    message(R.string.bluetooth_off)
-                }
-            }
+            .setPositiveButton(R.string.bluetooth_settings) { _, _ -> openBluetoothSettings() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun openBluetoothSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            message(R.string.bluetooth_open_failed)
+        }
+    }
+
+    private fun openSonyGuide(guide: SonyGuide) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guide.url)))
+        } catch (_: ActivityNotFoundException) {
+            message(R.string.maintenance_browser_unavailable)
+        }
+    }
+
+    private fun openSoundSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            // Some Android variants expose spatial options only under the paired device.
+            openBluetoothSettings()
+        }
     }
 
     private fun addTile(service: Class<out SoundBridgeTileService>, label: Int) {

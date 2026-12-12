@@ -81,6 +81,7 @@ internal fun SoundBridgeScreen(
     onAddCycleTile: () -> Unit,
     onAddPickerTile: () -> Unit,
     onOpenSony: () -> Unit,
+    onOpenSonyGuide: (SonyGuide) -> Unit,
     onPressureVisible: (Boolean) -> Unit,
     onReadPressure: () -> Unit,
     onLoadSettings: () -> Unit,
@@ -89,6 +90,11 @@ internal fun SoundBridgeScreen(
     onMediaAction: (MediaAction) -> Unit,
     onVolume: (VolumeChannel, Int) -> Unit,
     onLinkChange: (LinkChange) -> Unit,
+    onPlaybackSource: (String) -> Unit,
+    onConnectPeer: (String) -> Unit,
+    onPairingMode: () -> Unit,
+    onOpenBluetooth: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
     onListening: (ListeningChange) -> Unit,
     onPowerOff: () -> Unit,
     onControlsVisible: (Boolean) -> Unit,
@@ -170,14 +176,19 @@ internal fun SoundBridgeScreen(
                             )
                             HeadphoneDetails(state, openingSony, onDsee)
                             ListeningCard(state, openingSony, onListening)
+                            SpatialAudioCard(onOpenSoundSettings, onOpenBluetooth)
                             DeviceControlsCard(state, openingSony, onControlChanged)
                             MediaAndConnectionCards(
                                 state,
                                 openingSony,
                                 onMediaAction,
                                 onVolume,
-                                onLinkChange
+                                onLinkChange,
+                                onPlaybackSource,
+                                onConnectPeer
                             )
+                            LeAudioStatusCard(state.selection.target)
+                            PairingCard(state, openingSony, onPairingMode, onOpenBluetooth)
                             PowerOffButton(state, openingSony, onPowerOff)
                             SettingsFeedback(state)
                             TileCard(
@@ -194,13 +205,11 @@ internal fun SoundBridgeScreen(
                                 !requestingTile,
                                 onAddPickerTile
                             )
-                            TextButton(
-                                onClick = onOpenSony,
-                                enabled =
-                                    !openingSony && state.selection.pause != Pause.SONY_HANDOFF
-                            ) {
-                                Text(stringResource(R.string.open_sony))
-                            }
+                            MaintenanceCard(
+                                !openingSony && state.selection.pause != Pause.SONY_HANDOFF,
+                                onOpenSony,
+                                onOpenSonyGuide
+                            )
                             versionSection(true)
                         }
                     }
