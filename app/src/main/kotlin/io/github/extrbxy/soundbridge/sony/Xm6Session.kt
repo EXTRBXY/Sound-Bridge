@@ -4,6 +4,7 @@ import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.DeviceSession
 import io.github.extrbxy.soundbridge.device.EqualizerState
+import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.UnsupportedDeviceException
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import java.io.EOFException
@@ -24,6 +25,12 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private var pending: Exchange? = null
     private var current: NcAsm? = null
     private var initialized = false
+    private var supportsTable2 = false
+    private var pressureProfileChecked = false
+    private var pressureInquiry: Int? = null
+    private var pressureInterval: Long? = null
+
+    override val soundPressureIntervalMillis: Long get() = pressureInterval ?: 3_000L
     private var equalizerProfile: Xm6Equalizer.Capability? = null
 
     override val ambientSettings: AmbientSettings? get() = current?.settings
@@ -43,6 +50,7 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         delay(500)
         val protocol = request(byteArrayOf(0x00, 0x00), 0x01)
         if (protocol.size != 8 || protocol[6] != 0.toByte()) throw UnsupportedDeviceException()
+        supportsTable2 = protocol[7] == 0.toByte()
 
         val model = request(byteArrayOf(0x04, 0x01), 0x05)
         if (model.size < 3 ||
@@ -86,6 +94,39 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         val command = before.writeSettings(expected, desired) ?: return before.mode
         exchange(command, responseCommand = null)
         return readSettledMode().mode
+    }
+
+    override suspend fun readSoundPressure(): SoundPressure {
+        check(initialized)
+        if (!supportsTable2) return SoundPressure.Unavailable.UNSUPPORTED
+        if (!pressureProfileChecked) {
+            val support = exchange(
+                byteArrayOf(Xm6SoundPressure.GET_SUPPORT.toByte(), 0),
+                Xm6SoundPressure.RET_SUPPORT,
+                optionalReply = true,
+                table = TABLE_2
+            ) ?: return SoundPressure.Unavailable.NO_READING
+            pressureInquiry = Xm6SoundPressure.inquiry(support)
+            pressureProfileChecked = true
+        }
+        val inquiry = pressureInquiry ?: return SoundPressure.Unavailable.UNSUPPORTED
+        if (pressureInterval == null) {
+            val capability = exchange(
+                byteArrayOf(Xm6SoundPressure.GET_CAPABILITY.toByte(), inquiry.toByte()),
+                Xm6SoundPressure.RET_CAPABILITY,
+                optionalReply = true,
+                table = TABLE_2
+            ) ?: return SoundPressure.Unavailable.NO_READING
+            pressureInterval = Xm6SoundPressure.intervalMillis(capability, inquiry)
+                ?: return SoundPressure.Unavailable.NO_READING
+        }
+        val response = exchange(
+            byteArrayOf(Xm6SoundPressure.GET_LEVEL.toByte(), inquiry.toByte()),
+            Xm6SoundPressure.RET_LEVEL,
+            optionalReply = true,
+            table = TABLE_2
+        ) ?: return SoundPressure.Unavailable.NO_READING
+        return Xm6SoundPressure.level(response, inquiry)
     }
 
     override suspend fun readEqualizer(): EqualizerState? {
@@ -156,14 +197,16 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         val repeated = frame.sequence == lastReceiveSequence
         lastReceiveSequence = frame.sequence
         val command = frame.payload.firstOrNull()?.unsigned()
-        if (frame.type != TABLE_1 || command == null) return
-        if (command == NC_ASM_NOTIFY) {
+        if (command == null) return
+        if (frame.type == TABLE_1 && command == NC_ASM_NOTIFY) {
             val reading = NcAsm.parse(frame.payload)
             if (reading?.settled != false) {
                 current = reading
                 if (initialized) onMode(reading?.mode)
             }
-        } else if (!repeated && exchange != null && exchange.responseCommand == command) {
+        } else if (!repeated && exchange != null && frame.type == exchange.table &&
+            exchange.responseCommand == command
+        ) {
             if (frame.payload.getOrNull(1)?.unsigned() == exchange.inquiry) {
                 exchange.response.complete(frame.payload)
             }
@@ -176,14 +219,15 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private suspend fun exchange(
         payload: ByteArray,
         responseCommand: Int?,
-        optionalReply: Boolean = false
+        optionalReply: Boolean = false,
+        table: Int = TABLE_1
     ): ByteArray? {
         check(pending == null)
-        val exchange = Exchange(sendSequence xor 1, responseCommand, payload[1].unsigned())
+        val exchange = Exchange(sendSequence xor 1, responseCommand, payload[1].unsigned(), table)
         pending = exchange
         try {
             withTimeout(2_000) {
-                send(MdrFrame(TABLE_1, sendSequence, payload))
+                send(MdrFrame(table, sendSequence, payload))
                 exchange.ack.await()
             }
             sendSequence = exchange.ackSequence
@@ -199,7 +243,12 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
 
     private suspend fun send(frame: MdrFrame) = wire.withLock { transport.write(frame.encode()) }
 
-    private class Exchange(val ackSequence: Int, val responseCommand: Int?, val inquiry: Int) {
+    private class Exchange(
+        val ackSequence: Int,
+        val responseCommand: Int?,
+        val inquiry: Int,
+        val table: Int
+    ) {
         val ack = CompletableDeferred<Unit>()
         val response = CompletableDeferred<ByteArray>()
     }

@@ -101,4 +101,15 @@
     <string name="studio_eq_choose_copy_slot">Choose a custom slot to edit a copy</string>
     <string name="studio_eq_auto_target">Changes are saved to %1$s as you edit.</string>
     <string name="studio_eq_flat_preview">No bands were read. Editing starts from a flat curve.</string>
+    <string name="pressure_title">Sound pressure</string>
+    <string name="pressure_level">%1$d dB</string>
+    <string name="pressure_no_value">—</string>
+    <string name="pressure_playback">Reported by the headphones</string>
+    <string name="pressure_disconnected">Connect the headphones to read the level.</string>
+    <string name="pressure_waiting">Waiting for the headphones…</string>
+    <string name="pressure_unavailable">No playback level reported. Check Safe Listening in Sony Sound Connect.</string>
+    <string name="pressure_not_playing">Start music to see the level.</string>
+    <string name="pressure_in_call">Playback level is unavailable during a call.</string>
+    <string name="pressure_not_worn">Put on the headphones to see the level.</string>
+    <string name="pressure_unsupported">These headphones do not report the level.</string>
 </resources>

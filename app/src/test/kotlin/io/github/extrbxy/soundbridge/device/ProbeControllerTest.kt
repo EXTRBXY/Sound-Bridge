@@ -176,12 +176,60 @@ class ProbeControllerTest {
             assertFalse(controller.state.value.settingsPending)
         }
 
+    @Test
+    fun `only the visible meter polls and its result is discarded when it closes`() = runTest {
+        val session = FakeSession()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        controller.setSurfaceVisible(tile, true)
+        runCurrent()
+
+        controller.requestSoundPressure(tile)
+        runCurrent()
+        assertEquals(0, session.pressureReads)
+        controller.setSurfaceVisible(screen, true)
+        controller.setSoundPressureVisible(screen, true)
+        controller.requestSoundPressure(screen)
+        runCurrent()
+
+        assertEquals(1, session.pressureReads)
+        assertFalse(controller.state.value.pending)
+        controller.changeMode(AmbientMode.OFF)
+        assertTrue(controller.state.value.pending)
+        controller.setSoundPressureVisible(screen, false)
+        session.pressure.complete(SoundPressure.Level(72))
+        runCurrent()
+        assertNull(controller.state.value.soundPressure)
+        assertEquals(listOf(AmbientMode.OFF), session.targets)
+        session.result.complete(AmbientMode.OFF)
+        runCurrent()
+        assertEquals(AmbientMode.OFF, controller.state.value.mode)
+    }
+
+    @Test
+    fun `current headset pressure is cleared when leaving the meter`() = runTest {
+        val session = FakeSession()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        controller.setSurfaceVisible(screen, true)
+        controller.setSoundPressureVisible(screen, true)
+        runCurrent()
+
+        session.pressure.complete(SoundPressure.Level(70))
+        controller.requestSoundPressure(screen)
+        runCurrent()
+        assertEquals(SoundPressure.Level(70), controller.state.value.soundPressure)
+        controller.setSurfaceVisible(screen, false)
+        runCurrent()
+        assertNull(controller.state.value.soundPressure)
+    }
+
     private class FakeSession(override var ambientSettings: AmbientSettings? = null) :
         DeviceSession {
         val targets = mutableListOf<AmbientMode>()
         val result = CompletableDeferred<AmbientMode>()
         val settings = CompletableDeferred<EqualizerState?>()
         val ambientResult = CompletableDeferred<AmbientSettings>()
+        val pressure = CompletableDeferred<SoundPressure>()
+        var pressureReads = 0
         val ambientWrites = mutableListOf<Pair<AmbientSettings, AmbientSettings>>()
         override suspend fun readEqualizer(): EqualizerState? = settings.await()
         var reads = 0
@@ -199,6 +247,11 @@ class ProbeControllerTest {
         override suspend fun setMode(target: AmbientMode): AmbientMode {
             targets += target
             return result.await()
+        }
+
+        override suspend fun readSoundPressure(): SoundPressure {
+            pressureReads++
+            return pressure.await()
         }
 
         override suspend fun setAmbientSettings(

@@ -32,6 +32,10 @@ interface DeviceSession : Closeable {
         desired: AmbientSettings
     ): AmbientMode = readMode()
 
+    val soundPressureIntervalMillis: Long get() = 3_000
+
+    suspend fun readSoundPressure(): SoundPressure = SoundPressure.Unavailable.UNSUPPORTED
+
     suspend fun readEqualizer(): EqualizerState? = null
 
     suspend fun setEqualizer(preset: Int, bands: List<Int>?): EqualizerState? = null

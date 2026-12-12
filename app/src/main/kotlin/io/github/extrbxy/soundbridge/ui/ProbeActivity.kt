@@ -99,6 +99,8 @@ class ProbeActivity : ComponentActivity() {
                     addTile(ModePickerTileService::class.java, R.string.mode_picker_tile_label)
                 },
                 onOpenSony = ::handOffToSony,
+                onPressureVisible = { controller.setSoundPressureVisible(this, it) },
+                onReadPressure = { controller.requestSoundPressure(this) },
                 onLoadSettings = controller::loadSettings,
                 onApplyAmbient = controller::setAmbientSettings,
                 onApplyPreset = controller::setEqualizerPreset,

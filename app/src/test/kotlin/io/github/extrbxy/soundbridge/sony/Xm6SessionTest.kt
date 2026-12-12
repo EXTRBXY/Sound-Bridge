@@ -1,6 +1,7 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
@@ -88,7 +89,67 @@ class Xm6SessionTest {
         assertEquals(AmbientMode.NOISE_CANCELLING, session.readMode())
     }
 
-    private class ScriptedHeadset : ByteTransport {
+    @Test
+    fun `sound pressure reads table two only and does not change logging`() = runTest {
+        val headset = ScriptedHeadset(supportsTable2 = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+
+        assertTrue(headset.table2Requests.isEmpty())
+        assertEquals(SoundPressure.Level(73), session.readSoundPressure())
+        assertEquals(5_000L, session.soundPressureIntervalMillis)
+        assertEquals(
+            listOf(listOf(0x06, 0), listOf(0x50, 2), listOf(0x5a, 2)),
+            headset.table2Requests
+        )
+        headset.pressureLevel = 0xff
+        assertEquals(SoundPressure.Unavailable.NOT_PLAYING, session.readSoundPressure())
+        assertEquals(listOf(0x5a, 2), headset.table2Requests.last())
+        assertEquals(4, headset.table2Requests.size)
+        assertEquals(0, session.readEqualizer()?.preset)
+    }
+
+    @Test
+    fun `optional sound pressure reply can be missing without breaking modes`() = runTest {
+        val headset = ScriptedHeadset(supportsTable2 = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+
+        headset.ignorePressureReply = true
+        assertEquals(SoundPressure.Unavailable.NO_READING, session.readSoundPressure())
+        assertEquals(AmbientMode.NOISE_CANCELLING, session.readMode())
+    }
+
+    @Test
+    fun `sound pressure is not requested from a headset without table two`() = runTest {
+        val headset = ScriptedHeadset()
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+
+        assertEquals(SoundPressure.Unavailable.UNSUPPORTED, session.readSoundPressure())
+        assertTrue(headset.table2Requests.isEmpty())
+    }
+
+    @Test
+    fun `sound pressure does not turn status bytes into a reading`() {
+        assertEquals(
+            SoundPressure.Unavailable.IN_CALL,
+            Xm6SoundPressure.level(byteArrayOf(0x5b, 2, 0xff.toByte(), 1), 2)
+        )
+        assertEquals(
+            SoundPressure.Unavailable.NOT_WORN,
+            Xm6SoundPressure.level(byteArrayOf(0x5b, 2, 0xff.toByte(), 2), 2)
+        )
+        assertEquals(
+            SoundPressure.Unavailable.NO_READING,
+            Xm6SoundPressure.level(byteArrayOf(0x5b, 0, 68, 0), 2)
+        )
+    }
+
+    private class ScriptedHeadset(private val supportsTable2: Boolean = false) : ByteTransport {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         private var replySequence = 0
         var sentSet: ByteArray? = null
@@ -98,6 +159,9 @@ class Xm6SessionTest {
         var ignoreEqualizerCapability = false
         var applyEqualizer = false
         var equalizerReads = 0
+        var pressureLevel = 73
+        var ignorePressureReply = false
+        val table2Requests = mutableListOf<List<Int>>()
         private var eq = byteArrayOf(0x57, 4, 0, 10) + ByteArray(10) { 6 }
 
         override suspend fun read(buffer: ByteArray): Int {
@@ -113,8 +177,26 @@ class Xm6SessionTest {
                 return
             }
             incoming.send(MdrFrame(1, frame.sequence xor 1, byteArrayOf()).encode())
+            if (frame.type == 0x0e) {
+                table2Requests += frame.payload.map(Byte::unsigned)
+                when (frame.payload[0].unsigned()) {
+                    0x06 -> reply(byteArrayOf(0x07, 0, 1, 0x52, 0), table = 0x0e)
+
+                    0x50 -> reply(byteArrayOf(0x51, 2, 1, 0, 0, 0, 1, 5, 1), table = 0x0e)
+
+                    0x5a -> if (!ignorePressureReply) {
+                        reply(byteArrayOf(0x5b, 2, 100, 0))
+                        reply(byteArrayOf(0x5b, 2, pressureLevel.toByte(), 0), table = 0x0e)
+                    }
+
+                    else -> error("Unexpected table 2 command")
+                }
+                return
+            }
             when (frame.payload[0].unsigned()) {
-                0x00 -> reply(byteArrayOf(0x01, 0, 0, 0, 0, 1, 0, 1))
+                0x00 -> reply(
+                    byteArrayOf(0x01, 0, 0, 0, 0, 1, 0, if (supportsTable2) 0 else 1)
+                )
 
                 0x04 -> {
                     val model = "WH-1000XM6".encodeToByteArray()
@@ -160,8 +242,8 @@ class Xm6SessionTest {
             reply(byteArrayOf(NC_ASM_NOTIFY.toByte(), 0x19, status, enabled, 0, 1, 12, 1, 2))
         }
 
-        private suspend fun reply(payload: ByteArray) {
-            incoming.send(MdrFrame(0x0c, replySequence, payload).encode())
+        private suspend fun reply(payload: ByteArray, table: Int = 0x0c) {
+            incoming.send(MdrFrame(table, replySequence, payload).encode())
             replySequence = replySequence xor 1
         }
 

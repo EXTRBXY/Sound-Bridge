@@ -101,4 +101,15 @@
     <string name="studio_eq_choose_copy_slot">Выбрать пользовательский слот для копии</string>
     <string name="studio_eq_auto_target">Изменения сразу сохраняются в «%1$s».</string>
     <string name="studio_eq_flat_preview">Полосы не считаны. Настройка начнётся с ровной кривой.</string>
+    <string name="pressure_title">Звуковое давление</string>
+    <string name="pressure_level">%1$d дБ</string>
+    <string name="pressure_no_value">—</string>
+    <string name="pressure_playback">По данным наушников</string>
+    <string name="pressure_disconnected">Подключи наушники, чтобы увидеть уровень.</string>
+    <string name="pressure_waiting">Ожидание данных от наушников…</string>
+    <string name="pressure_unavailable">Нет данных об уровне. Проверь «Безопасное прослушивание» в Sony Sound Connect.</string>
+    <string name="pressure_not_playing">Включи музыку, чтобы увидеть уровень.</string>
+    <string name="pressure_in_call">Во время звонка уровень недоступен.</string>
+    <string name="pressure_not_worn">Надень наушники, чтобы увидеть уровень.</string>
+    <string name="pressure_unsupported">Наушники не сообщили о поддержке замера.</string>
 </resources>

@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,7 +43,8 @@ data class ProbeState(
     val ambientSettings: AmbientSettings? = null,
     val equalizer: EqualizerState? = null,
     val settingsPending: Boolean = false,
-    val settingsIssue: SettingsIssue? = null
+    val settingsIssue: SettingsIssue? = null,
+    val soundPressure: SoundPressure? = null
 )
 
 /** Called on the scope's dispatcher by both Android entry points. */
@@ -58,6 +60,8 @@ class ProbeController(
 
     private val visibleSurfaces = mutableSetOf<Any>()
     private var active: Connection? = null
+    private var pressureSurface: Any? = null
+    private var pressureGeneration = 0L
     private val sessionLease = Mutex()
 
     fun select(target: DeviceTarget) {
@@ -72,7 +76,30 @@ class ProbeController(
         } else {
             visibleSurfaces.remove(surface)
         }
+        if (!visible && pressureSurface === surface) setSoundPressureVisible(surface, false)
         if (changed) updateVisibility(visible)
+    }
+
+    fun setSoundPressureVisible(surface: Any, visible: Boolean) {
+        if (visible && pressureSurface !== surface) {
+            pressureSurface = surface
+            pressureGeneration++
+            _state.value = state.value.copy(soundPressure = null)
+        } else if (!visible && pressureSurface === surface) {
+            pressureSurface = null
+            pressureGeneration++
+            _state.value = state.value.copy(soundPressure = null)
+        }
+    }
+
+    fun requestSoundPressure(surface: Any) {
+        val current = state.value
+        if (surface === pressureSurface && surface in visibleSurfaces &&
+            current.status == ControlStatus.READY && !current.pending &&
+            current.soundPressure != SoundPressure.Unavailable.UNSUPPORTED
+        ) {
+            active?.pressureRequests?.trySend(pressureGeneration)
+        }
     }
 
     fun refreshAccess() {
@@ -189,7 +216,8 @@ class ProbeController(
             status = ControlStatus.IDLE,
             mode = null,
             ambientSettings = null,
-            equalizer = null
+            equalizer = null,
+            soundPressure = null
         )
     }
 
@@ -243,10 +271,18 @@ class ProbeController(
                         mode = mode,
                         ambientSettings = session.ambientSettings
                     )
-                    for (request in connection.requests) {
-                        when (request) {
-                            is Command.Mode -> applyMode(connection, session, request)
-                            else -> applySettings(connection, session, request)
+                    while (true) {
+                        select<Unit> {
+                            // Deliberate commands win over any waiting telemetry sample.
+                            connection.requests.onReceive { request ->
+                                when (request) {
+                                    is Command.Mode -> applyMode(connection, session, request)
+                                    else -> applySettings(connection, session, request)
+                                }
+                            }
+                            connection.pressureRequests.onReceive { generation ->
+                                readSoundPressure(connection, session, generation)
+                            }
                         }
                     }
                 }
@@ -261,7 +297,33 @@ class ProbeController(
             fail(connection, ProbeIssue.DISCONNECTED)
         } finally {
             connection.requests.cancel()
+            connection.pressureRequests.cancel()
             if (active === connection) active = null
+        }
+    }
+
+    private suspend fun readSoundPressure(
+        connection: Connection,
+        session: DeviceSession,
+        generation: Long
+    ) {
+        if (active !== connection || pressureSurface == null || generation != pressureGeneration ||
+            state.value.pending
+        ) {
+            return
+        }
+        val previous = connection.lastPressureRequest
+        val minimum = if (state.value.soundPressure == SoundPressure.Unavailable.NO_READING) {
+            8_000L
+        } else {
+            2_000L
+        }
+        val interval = session.soundPressureIntervalMillis.coerceAtLeast(minimum)
+        if (previous != null && previous.elapsedNow().inWholeMilliseconds < interval) return
+        val reading = session.readSoundPressure()
+        connection.lastPressureRequest = TimeSource.Monotonic.markNow()
+        if (active === connection && generation == pressureGeneration) {
+            _state.value = state.value.copy(soundPressure = reading)
         }
     }
 
@@ -367,6 +429,8 @@ class ProbeController(
 
     private class Connection {
         val requests = Channel<Command>(capacity = 1)
+        val pressureRequests = Channel<Long>(Channel.CONFLATED)
+        var lastPressureRequest: TimeMark? = null
         lateinit var job: Job
     }
 

@@ -72,6 +72,8 @@ internal fun SoundBridgeScreen(
     onAddCycleTile: () -> Unit,
     onAddPickerTile: () -> Unit,
     onOpenSony: () -> Unit,
+    onPressureVisible: (Boolean) -> Unit,
+    onReadPressure: () -> Unit,
     onLoadSettings: () -> Unit,
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
@@ -122,6 +124,7 @@ internal fun SoundBridgeScreen(
                             DeviceCard(state, openingSony, onChooseDevice, onConnect, onDisconnect)
                             ModeControls(state, openingSony, onMode, onApplyAmbient)
                             EqualizerOverview(state, onOpen = { page = StudioPage.EQUALIZER })
+                            SoundPressureCard(state, onPressureVisible, onReadPressure)
                         }
 
                         StudioPage.EQUALIZER -> EqualizerSettings(
