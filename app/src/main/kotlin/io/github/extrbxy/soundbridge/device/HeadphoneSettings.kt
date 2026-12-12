@@ -18,4 +18,4 @@ data class EqualizerState(
     val customPreset: Int?
 )
 
-enum class SettingsIssue { UNAVAILABLE, REJECTED, FAILED }
+enum class SettingsIssue { UNAVAILABLE, REJECTED, FAILED, LINK_UNVERIFIED, POWER_UNVERIFIED }

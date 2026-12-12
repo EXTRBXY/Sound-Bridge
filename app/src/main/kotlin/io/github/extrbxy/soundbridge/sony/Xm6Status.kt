@@ -1,6 +1,7 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AudioCodec
+import io.github.extrbxy.soundbridge.device.ConnectionPriority
 import io.github.extrbxy.soundbridge.device.HeadphoneBattery
 import io.github.extrbxy.soundbridge.device.HeadphoneStatus
 
@@ -25,10 +26,41 @@ internal object Xm6Status {
 
     const val DSEE_FEATURE = 0xe2
     const val UPSCALING = 1
+    const val GET_AUDIO_STATUS = 0xe2
+    const val RET_AUDIO_STATUS = 0xe3
+    const val NOTIFY_AUDIO_STATUS = 0xe5
     const val GET_AUDIO = 0xe6
     const val RET_AUDIO = 0xe7
     const val SET_AUDIO = 0xe8
     const val NOTIFY_AUDIO = 0xe9
+
+    fun priorityInquiry(features: Set<Int>): Int? = when {
+        0xe7 in features -> 5
+        0xe3 in features -> 2
+        0xe1 in features -> 0
+        else -> null
+    }
+
+    private fun readPriority(
+        before: HeadphoneStatus,
+        payload: ByteArray,
+        features: Set<Int>
+    ): HeadphoneStatus {
+        val inquiry = priorityInquiry(features) ?: return before
+        val expectedSize = if (payload[0].unsigned() == NOTIFY_AUDIO && inquiry == 5) 4 else 3
+        if (payload[1].unsigned() != inquiry || payload.size != expectedSize ||
+            (expectedSize == 4 && payload[3].unsigned() > 2)
+        ) {
+            return before
+        }
+        val mode = when (payload[2].unsigned()) {
+            0 -> ConnectionPriority.SOUND_QUALITY
+            1 -> ConnectionPriority.STABILITY
+            2 -> ConnectionPriority.LOW_LATENCY
+            else -> null
+        }
+        return before.copy(connectionPriority = mode)
+    }
 
     fun update(before: HeadphoneStatus, payload: ByteArray, features: Set<Int>): HeadphoneStatus {
         if (payload.size < 2) return before
@@ -80,8 +112,20 @@ internal object Xm6Status {
                 before.copy(codec = codec)
             }
 
+            RET_AUDIO_STATUS, NOTIFY_AUDIO_STATUS -> {
+                if (DSEE_FEATURE !in features || inquiry != UPSCALING || payload.size != 3) {
+                    return before
+                }
+                when (payload[2].unsigned()) {
+                    0 -> before.copy(dseeActive = true)
+                    1 -> before.copy(dseeActive = false)
+                    else -> before
+                }
+            }
+
             RET_AUDIO, NOTIFY_AUDIO -> {
-                if (DSEE_FEATURE !in features || inquiry != UPSCALING ||
+                if (inquiry != UPSCALING) return readPriority(before, payload, features)
+                if (DSEE_FEATURE !in features ||
                     payload.size != 3
                 ) {
                     return before

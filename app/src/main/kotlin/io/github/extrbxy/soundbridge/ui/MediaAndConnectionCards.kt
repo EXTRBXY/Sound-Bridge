@@ -1,0 +1,180 @@
+package io.github.extrbxy.soundbridge.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.extrbxy.soundbridge.R
+import io.github.extrbxy.soundbridge.device.ConnectionPriority
+import io.github.extrbxy.soundbridge.device.ControlStatus
+import io.github.extrbxy.soundbridge.device.HeadphoneToggle
+import io.github.extrbxy.soundbridge.device.LinkChange
+import io.github.extrbxy.soundbridge.device.MediaAction
+import io.github.extrbxy.soundbridge.device.ProbeState
+import io.github.extrbxy.soundbridge.device.VolumeChannel
+import io.github.extrbxy.soundbridge.device.canWrite
+import kotlin.math.roundToInt
+
+@Composable
+internal fun MediaAndConnectionCards(
+    state: ProbeState,
+    openingSony: Boolean,
+    onAction: (MediaAction) -> Unit,
+    onVolume: (VolumeChannel, Int) -> Unit,
+    onLinkChange: (LinkChange) -> Unit
+) {
+    if (state.status != ControlStatus.READY) return
+    val enabled = !state.pending && !openingSony
+    var confirm by remember(state.selection.target) { mutableStateOf<LinkChange?>(null) }
+    val media = state.headphoneStatus.media
+    val channel = if (media.inCall == true) VolumeChannel.CALL else VolumeChannel.MUSIC
+    val volume = media.volume(channel).takeIf { media.canAdjust(channel) }
+    if (media.controlAvailable || volume != null) {
+        StudioCard {
+            Text(
+                stringResource(R.string.media_controls),
+                style = MaterialTheme.typography.titleLarge
+            )
+            if (media.controlAvailable) {
+                val playing = media.playing
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    MediaButton(R.string.media_previous, enabled) { onAction(MediaAction.PREVIOUS) }
+                    if (playing == true) {
+                        MediaButton(R.string.media_pause, enabled) { onAction(MediaAction.PAUSE) }
+                    } else {
+                        MediaButton(R.string.media_play, enabled) { onAction(MediaAction.PLAY) }
+                    }
+                    MediaButton(R.string.media_next, enabled) { onAction(MediaAction.NEXT) }
+                }
+            }
+            if (volume != null) {
+                VolumeSlider(channel, volume, enabled, onVolume)
+            }
+        }
+    }
+
+    val multipoint = state.headphoneStatus.controls.toggles[HeadphoneToggle.MULTIPOINT]
+    val peers = state.headphoneStatus.peers
+    val priority = state.headphoneStatus.connectionPriority
+    if (multipoint != null || peers != null || priority != null) {
+        StudioCard {
+            Text(
+                stringResource(R.string.bluetooth_connections),
+                style = MaterialTheme.typography.titleLarge
+            )
+            if (multipoint != null) {
+                val label = if (multipoint) R.string.multipoint_on else R.string.multipoint_off
+                Text(stringResource(label))
+                val change = LinkChange.Multipoint(!multipoint)
+                if (change.canWrite(state.headphoneStatus)) {
+                    TextButton(onClick = { confirm = change }, enabled = enabled) {
+                        val action = if (multipoint) {
+                            R.string.multipoint_disable
+                        } else {
+                            R.string.multipoint_enable
+                        }
+                        Text(stringResource(action))
+                    }
+                }
+            }
+            if (priority != null) {
+                val value = when (priority) {
+                    ConnectionPriority.SOUND_QUALITY -> R.string.priority_quality
+                    ConnectionPriority.STABILITY -> R.string.priority_stability
+                    ConnectionPriority.LOW_LATENCY -> R.string.priority_latency
+                }
+                Text(stringResource(R.string.connection_priority, stringResource(value)))
+                val alternative = if (priority == ConnectionPriority.SOUND_QUALITY) {
+                    ConnectionPriority.STABILITY
+                } else {
+                    ConnectionPriority.SOUND_QUALITY
+                }
+                val change = LinkChange.Priority(alternative)
+                if (change.canWrite(state.headphoneStatus)) {
+                    TextButton(onClick = { confirm = change }, enabled = enabled) {
+                        val action = if (alternative == ConnectionPriority.STABILITY) {
+                            R.string.priority_switch_stability
+                        } else {
+                            R.string.priority_switch_quality
+                        }
+                        Text(stringResource(action))
+                    }
+                }
+            }
+            if (peers != null) {
+                val title = if (peers.isEmpty()) R.string.no_peers else R.string.headphone_peers
+                Text(
+                    stringResource(title),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                peers.forEach { device ->
+                    val name = device.name.ifBlank { stringResource(R.string.unnamed_peer) }
+                    val label = when {
+                        device.audioSource -> R.string.peer_source
+                        device.connected -> R.string.peer_connected
+                        else -> R.string.peer_paired
+                    }
+                    Text(stringResource(label, name))
+                }
+            }
+        }
+    }
+    confirm?.let { change ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(R.string.link_confirmation_title)) },
+            text = { Text(stringResource(R.string.link_confirmation_body)) },
+            confirmButton = {
+                TextButton(
+                    enabled = enabled && change.canWrite(state.headphoneStatus),
+                    onClick = {
+                        confirm = null
+                        onLinkChange(change)
+                    }
+                ) { Text(stringResource(R.string.link_apply)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = null }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MediaButton(label: Int, enabled: Boolean, action: () -> Unit) {
+    TextButton(onClick = action, enabled = enabled) { Text(stringResource(label)) }
+}
+
+@Composable
+private fun VolumeSlider(
+    channel: VolumeChannel,
+    confirmed: Int,
+    enabled: Boolean,
+    onVolume: (VolumeChannel, Int) -> Unit
+) {
+    var draft by remember(channel, confirmed, enabled) { mutableFloatStateOf(confirmed.toFloat()) }
+    val label = if (channel == VolumeChannel.CALL) R.string.call_volume else R.string.music_volume
+    Text(stringResource(label, draft.roundToInt()))
+    Slider(
+        value = draft,
+        onValueChange = { draft = it },
+        onValueChangeFinished = { onVolume(channel, draft.roundToInt()) },
+        valueRange = 0f..100f,
+        enabled = enabled
+    )
+}

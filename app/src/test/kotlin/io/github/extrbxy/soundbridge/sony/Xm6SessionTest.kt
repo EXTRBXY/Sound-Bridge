@@ -2,10 +2,26 @@ package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AudioCodec
+import io.github.extrbxy.soundbridge.device.BgmRoom
+import io.github.extrbxy.soundbridge.device.ButtonCycle
+import io.github.extrbxy.soundbridge.device.ConnectionPriority
+import io.github.extrbxy.soundbridge.device.ControlChange
+import io.github.extrbxy.soundbridge.device.ConversationSensitivity
+import io.github.extrbxy.soundbridge.device.ConversationTimeout
 import io.github.extrbxy.soundbridge.device.HeadphoneBattery
+import io.github.extrbxy.soundbridge.device.HeadphonePeer
 import io.github.extrbxy.soundbridge.device.HeadphoneStatus
+import io.github.extrbxy.soundbridge.device.HeadphoneToggle
+import io.github.extrbxy.soundbridge.device.LinkChange
+import io.github.extrbxy.soundbridge.device.ListeningChange
+import io.github.extrbxy.soundbridge.device.ListeningMode
+import io.github.extrbxy.soundbridge.device.MediaAction
+import io.github.extrbxy.soundbridge.device.PowerMode
+import io.github.extrbxy.soundbridge.device.SettingsIssue
 import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.StatusQuery
+import io.github.extrbxy.soundbridge.device.VolumeChannel
+import io.github.extrbxy.soundbridge.device.matches
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
@@ -160,7 +176,9 @@ class Xm6SessionTest {
             val session = Xm6Session(headset)
             backgroundScope.launch { session.monitor {} }
             session.synchronize()
-            StatusQuery.entries.forEach { session.readStatus(it) }
+            StatusQuery.entries.filterNot(StatusQuery::settingsOnly).forEach {
+                session.readStatus(it)
+            }
             val state = session.statusUpdates
             assertEquals(
                 HeadphoneStatus(HeadphoneBattery(64, true), AudioCodec.LDAC, "3.1.5", false),
@@ -193,6 +211,22 @@ class Xm6SessionTest {
     }
 
     @Test
+    fun `DSEE real processing status is independent of its saved Auto setting`() = runTest {
+        val headset = ScriptedHeadset(supportsStatus = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.DSEE)
+        assertEquals(false, session.statusUpdates.value.dseeAuto)
+        session.readStatus(StatusQuery.DSEE_ACTIVE)
+        assertEquals(true, session.statusUpdates.value.dseeActive)
+        headset.notifyStatus(byteArrayOf(0xe5.toByte(), 1, 1))
+        runCurrent()
+        assertEquals(false, session.statusUpdates.value.dseeActive)
+        assertEquals(false, session.statusUpdates.value.dseeAuto)
+    }
+
+    @Test
     fun `unadvertised status features do not send commands`() = runTest {
         val headset = ScriptedHeadset()
         val session = Xm6Session(headset)
@@ -206,9 +240,285 @@ class Xm6SessionTest {
         assertEquals(0, headset.dseeWrites)
     }
 
+    @Test
+    fun `writes each setting with readback, retaining unrelated bytes`() = runTest {
+        val headset = ScriptedHeadset(supportsControls = true)
+        val session = Xm6Session(headset)
+        val modes = mutableListOf<AmbientMode?>()
+        backgroundScope.launch { session.monitor(modes::add) }
+        session.synchronize()
+        StatusQuery.entries.filter(StatusQuery::settingsOnly).forEach { session.readStatus(it) }
+
+        val cases = listOf(
+            ControlChange.Toggle(HeadphoneToggle.TOUCH, false) to listOf(0xd8, 0xd1, 0, 1),
+            ControlChange.Toggle(HeadphoneToggle.SIDETONE, true) to listOf(0xd8, 0xd4, 0, 0),
+            ControlChange.Toggle(HeadphoneToggle.AUTO_PAUSE, false) to listOf(0xf8, 1, 1),
+            ControlChange.Toggle(HeadphoneToggle.HEAD_GESTURES, true) to listOf(0xf8, 0x0f, 0),
+            ControlChange.Toggle(HeadphoneToggle.SPEAK_TO_CHAT, true) to listOf(0xf8, 0x0c, 0, 1),
+            ControlChange.Sensitivity(ConversationSensitivity.HIGH) to listOf(0xfc, 0x0c, 1, 3),
+            ControlChange.Timeout(ConversationTimeout.STANDARD) to listOf(0xfc, 0x0c, 1, 1),
+            ControlChange.Power(PowerMode.OFF) to listOf(0x28, 5, 0x11, 0x10),
+            ControlChange.Cycle(ButtonCycle.NC_OFF) to listOf(0x68, 0x30, 3)
+        )
+        for ((change, expected) in cases) {
+            assertEquals(null, session.setControl(change))
+            assertEquals(expected, headset.controlWrites.last())
+            assertTrue(change.matches(session.statusUpdates.value.controls))
+        }
+        // NC/AMB assignment and live ambient mode share opcode 0x69, but not inquiry.
+        headset.notifyStatus(byteArrayOf(0x69, 0x30, 4))
+        runCurrent()
+        assertTrue(modes.isEmpty())
+        assertEquals(ButtonCycle.AMBIENT_OFF, session.statusUpdates.value.controls.buttonCycle)
+        assertEquals(AmbientMode.NOISE_CANCELLING, session.readMode())
+    }
+
+    @Test
+    fun `control ignores unrecognized slots and a transport ACK is not confirmation`() = runTest {
+        val headset = ScriptedHeadset(supportsControls = true).apply { applyControls = false }
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        assertEquals(
+            SettingsIssue.UNAVAILABLE,
+            session.setControl(ControlChange.Toggle(HeadphoneToggle.TOUCH, false))
+        )
+        session.readStatus(StatusQuery.GENERAL_2_PROFILE)
+        session.readStatus(StatusQuery.GENERAL_2_STATE)
+        assertEquals(
+            SettingsIssue.UNAVAILABLE,
+            session.setControl(ControlChange.Toggle(HeadphoneToggle.TOUCH, false))
+        )
+        assertTrue(headset.controlWrites.isEmpty())
+        val change = ControlChange.Toggle(HeadphoneToggle.AUTO_PAUSE, false)
+        assertEquals(SettingsIssue.REJECTED, session.setControl(change))
+        assertEquals(listOf(listOf(0xf8, 1, 1)), headset.controlWrites)
+        assertEquals(true, session.statusUpdates.value.controls.toggles[HeadphoneToggle.AUTO_PAUSE])
+    }
+
+    @Test
+    fun `voice guidance uses table two and volume does not play a sample prompt`() = runTest {
+        val headset = ScriptedHeadset(supportsTable2 = true, supportsVoice = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.VOICE_PROFILE)
+        session.readStatus(StatusQuery.VOICE_ENABLED)
+        session.readStatus(StatusQuery.VOICE_VOLUME)
+        val toggle = ControlChange.Toggle(HeadphoneToggle.VOICE_GUIDANCE, false)
+        val volume = ControlChange.VoiceVolume(-2)
+        assertEquals(null, session.setControl(toggle))
+        assertEquals(null, session.setControl(volume))
+        assertTrue(toggle.matches(session.statusUpdates.value.controls))
+        assertTrue(volume.matches(session.statusUpdates.value.controls))
+        assertTrue(listOf(0x48, 1, 1) in headset.table2Requests)
+        assertTrue(listOf(0x48, 0x20, 0xfe, 1) in headset.table2Requests)
+    }
+
+    @Test
+    fun `media keys honor call context and confirm playback and volume`() = runTest {
+        val headset = ScriptedHeadset(supportsMedia = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.MEDIA_STATE)
+        session.readStatus(StatusQuery.MUSIC_VOLUME)
+        assertEquals(true, session.statusUpdates.value.media.playing)
+        assertEquals(35, session.statusUpdates.value.media.musicVolume)
+        assertEquals(null, session.controlMedia(MediaAction.PAUSE))
+        assertEquals(false, session.statusUpdates.value.media.playing)
+        assertEquals(null, session.controlMedia(MediaAction.PREVIOUS))
+        assertEquals(null, session.controlMedia(MediaAction.NEXT))
+        assertEquals(null, session.setVolume(VolumeChannel.MUSIC, 46))
+        assertEquals(46, session.statusUpdates.value.media.musicVolume)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.setVolume(VolumeChannel.CALL, 20))
+
+        headset.inCall = true
+        session.readStatus(StatusQuery.MEDIA_STATE)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.controlMedia(MediaAction.NEXT))
+        assertEquals(SettingsIssue.UNAVAILABLE, session.setVolume(VolumeChannel.MUSIC, 25))
+        assertEquals(null, session.setVolume(VolumeChannel.CALL, 14))
+        assertEquals(14, session.statusUpdates.value.media.callVolume)
+        assertEquals(listOf(1, 3, 2), headset.mediaActions)
+        assertEquals(listOf(listOf(0x20, 46), listOf(0x21, 14)), headset.volumeWrites)
+    }
+
+    @Test
+    fun `paired devices are read in table two and malformed updates are ignored`() = runTest {
+        val headset = ScriptedHeadset(supportsTable2 = true, supportsPeers = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.PEERS)
+        assertEquals(null, session.statusUpdates.value.peers)
+        session.readStatus(StatusQuery.VOICE_PROFILE)
+        session.readStatus(StatusQuery.PEERS)
+        val list = listOf(
+            HeadphonePeer("Phone", connected = true, audioSource = true),
+            HeadphonePeer("PC", connected = false, audioSource = false)
+        )
+        assertEquals(list, session.statusUpdates.value.peers)
+        assertTrue(listOf(0x36, 2) in headset.table2Requests)
+        headset.notifyStatus(byteArrayOf(0x39, 2, 1, 2), table = 0x0e)
+        runCurrent()
+        assertEquals(list, session.statusUpdates.value.peers)
+        headset.notifyStatus(byteArrayOf(0x39, 2, 0, 0), table = 0x0e)
+        runCurrent()
+        assertEquals(emptyList<HeadphonePeer>(), session.statusUpdates.value.peers)
+    }
+
+    @Test
+    fun `connection priority selects advertised modern inquiry and is read only`() = runTest {
+        val headset = ScriptedHeadset(supportsPriority = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.CONNECTION_PRIORITY)
+        assertEquals(
+            ConnectionPriority.SOUND_QUALITY,
+            session.statusUpdates.value.connectionPriority
+        )
+        headset.notifyStatus(byteArrayOf(0xe9.toByte(), 2, 1))
+        runCurrent()
+        assertEquals(
+            ConnectionPriority.SOUND_QUALITY,
+            session.statusUpdates.value.connectionPriority
+        )
+        headset.notifyStatus(byteArrayOf(0xe9.toByte(), 5, 2, 1))
+        runCurrent()
+        assertEquals(ConnectionPriority.LOW_LATENCY, session.statusUpdates.value.connectionPriority)
+        assertTrue(headset.controlWrites.isEmpty())
+    }
+
+    @Test
+    fun `link writes only classic priority and verifies with no additional writes`() = runTest {
+        val headset = ScriptedHeadset(supportsPriority = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        val stable = LinkChange.Priority(ConnectionPriority.STABILITY)
+        var started = 0
+        assertEquals(
+            null,
+            session.writeLinkSetting(stable) {
+                started++
+                true
+            }
+        )
+        assertEquals(1, started)
+        assertEquals(listOf(listOf(0xe8, 5, 1, 0)), headset.controlWrites)
+        assertEquals(null, session.verifyLinkSetting(stable))
+        assertEquals(
+            SettingsIssue.UNAVAILABLE,
+            session.writeLinkSetting(LinkChange.Priority(ConnectionPriority.LOW_LATENCY)) {
+                error("Must not enable LE Audio")
+            }
+        )
+        headset.priority = 2
+        assertEquals(SettingsIssue.UNAVAILABLE, session.writeLinkSetting(stable) { true })
+        assertEquals(1, headset.controlWrites.size)
+    }
+
+    @Test
+    fun `multipoint write resolves capability name and honours cancelled write`() = runTest {
+        val headset = ScriptedHeadset(supportsControls = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        val change = LinkChange.Multipoint(false)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.writeLinkSetting(change) { false })
+        assertTrue(headset.controlWrites.isEmpty())
+        assertEquals(null, session.writeLinkSetting(change) { true })
+        assertEquals(listOf(listOf(0xd8, 0xd2, 0, 1)), headset.controlWrites)
+        assertEquals(null, session.verifyLinkSetting(change))
+        assertEquals(1, headset.controlWrites.size)
+    }
+
+    @Test
+    fun `listening modes confirm effects and preserve remembered BGM room`() = runTest {
+        val headset = ScriptedHeadset(supportsListening = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.BGM_MODE)
+        session.readStatus(StatusQuery.CINEMA_MODE)
+        assertEquals(ListeningMode.STANDARD, session.statusUpdates.value.listening.mode)
+
+        val cinema = ListeningChange.Mode(ListeningMode.CINEMA)
+        val bgm = ListeningChange.Mode(ListeningMode.BGM)
+        val standard = ListeningChange.Mode(ListeningMode.STANDARD)
+        assertEquals(null, session.setListening(cinema))
+        assertEquals(null, session.setListening(bgm))
+        assertEquals(null, session.setListening(ListeningChange.Room(BgmRoom.CAFE)))
+        assertEquals(null, session.setListening(standard))
+        assertEquals(
+            listOf(
+                listOf(0xe8, 4, 0),
+                listOf(0xe8, 9, 0, 1),
+                listOf(0xe8, 9, 0, 2),
+                listOf(0xe8, 9, 1, 2),
+                listOf(0xe8, 4, 1)
+            ),
+            headset.controlWrites
+        )
+        assertEquals(ListeningMode.STANDARD, session.statusUpdates.value.listening.mode)
+        assertEquals(BgmRoom.CAFE, session.statusUpdates.value.listening.room)
+    }
+
+    @Test
+    fun `listening refuses unadvertised controls, calls, and ACK-only changes`() = runTest {
+        val bare = ScriptedHeadset()
+        val unsupported = Xm6Session(bare)
+        backgroundScope.launch { unsupported.monitor {} }
+        unsupported.synchronize()
+        val bgm = ListeningChange.Mode(ListeningMode.BGM)
+        assertEquals(SettingsIssue.UNAVAILABLE, unsupported.setListening(bgm))
+        assertTrue(bare.controlWrites.isEmpty())
+
+        val headset = ScriptedHeadset(supportsMedia = true, supportsListening = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        headset.inCall = true
+        session.readStatus(StatusQuery.MEDIA_STATE)
+        assertEquals(SettingsIssue.UNAVAILABLE, session.setListening(bgm))
+        assertTrue(headset.controlWrites.isEmpty())
+        headset.inCall = false
+        session.readStatus(StatusQuery.MEDIA_STATE)
+        headset.applyControls = false
+        assertEquals(SettingsIssue.REJECTED, session.setListening(bgm))
+        assertEquals(ListeningMode.STANDARD, session.statusUpdates.value.listening.mode)
+        assertEquals(1, headset.controlWrites.size)
+    }
+
+    @Test
+    fun `explicit power off is gated and never emits a factory command`() = runTest {
+        val headset = ScriptedHeadset(supportsPowerOff = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        assertTrue(session.statusUpdates.value.canPowerOff)
+        assertEquals(false, session.powerOff { false })
+        assertTrue(headset.controlWrites.isEmpty())
+        assertEquals(true, session.powerOff { true })
+        assertEquals(listOf(listOf(0x24, 3, 1)), headset.controlWrites)
+
+        val unsupported = Xm6Session(ScriptedHeadset())
+        backgroundScope.launch { unsupported.monitor {} }
+        unsupported.synchronize()
+        assertEquals(false, unsupported.powerOff { error("Power off is not supported") })
+    }
+
     private class ScriptedHeadset(
         private val supportsTable2: Boolean = false,
-        private val supportsStatus: Boolean = false
+        private val supportsStatus: Boolean = false,
+        private val supportsControls: Boolean = false,
+        private val supportsVoice: Boolean = false,
+        private val supportsMedia: Boolean = false,
+        private val supportsPeers: Boolean = false,
+        private val supportsPriority: Boolean = false,
+        private val supportsListening: Boolean = false,
+        private val supportsPowerOff: Boolean = false
     ) : ByteTransport {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         private var replySequence = 0
@@ -219,9 +529,31 @@ class Xm6SessionTest {
         var ignoreEqualizerCapability = false
         var applyEqualizer = false
         var equalizerReads = 0
+        var applyControls = true
+        val controlWrites = mutableListOf<List<Int>>()
+        private val namedSettings = mutableMapOf(0xd1 to 0, 0xd2 to 0, 0xd4 to 1)
+        private val systemSettings = mutableMapOf(
+            1 to byteArrayOf(0),
+            0x0f to byteArrayOf(1),
+            0x0c to byteArrayOf(1, 1)
+        )
+        var inCall = false
+        private var playback: Byte = 1
+        private val volumes = mutableMapOf(0x20 to 35, 0x21 to 12)
+        val mediaActions = mutableListOf<Int>()
+        val volumeWrites = mutableListOf<List<Int>>()
+        private var conversation = byteArrayOf(0, 3)
+        private var voiceEnabled: Byte = 0
+        private var voiceVolume: Byte = 0
+        private var buttonCycle: Byte = 1
+        private var autoPower = byteArrayOf(0x10, 0x10)
         var applyDsee = false
         var dseeWrites = 0
         private var dsee: Byte = 0
+        var priority: Byte = 0
+        private var bgm: Byte = 1
+        private var room: Byte = 1
+        private var cinema: Byte = 1
         var pressureLevel = 73
         var ignorePressureReply = false
         val table2Requests = mutableListOf<List<Int>>()
@@ -243,7 +575,36 @@ class Xm6SessionTest {
             if (frame.type == 0x0e) {
                 table2Requests += frame.payload.map(Byte::unsigned)
                 when (frame.payload[0].unsigned()) {
-                    0x06 -> reply(byteArrayOf(0x07, 0, 1, 0x52, 0), table = 0x0e)
+                    0x06 -> {
+                        val features = buildList {
+                            add(0x52)
+                            if (supportsVoice) add(0x42)
+                            if (supportsPeers) add(0x33)
+                        }
+                        reply(
+                            byteArrayOf(0x07, 0, features.size.toByte()) +
+                                features.flatMap { listOf(it.toByte(), 0.toByte()) }.toByteArray(),
+                            table = 0x0e
+                        )
+                    }
+
+                    0x36 -> reply(
+                        byteArrayOf(0x37, 2, 2) + peer("Phone", 1) +
+                            peer("PC", 0) + byteArrayOf(1),
+                        table = 0x0e
+                    )
+
+                    0x46 -> when (frame.payload[1].unsigned()) {
+                        1 -> reply(byteArrayOf(0x47, 1, voiceEnabled, 0x0a), table = 0x0e)
+                        0x20 -> reply(byteArrayOf(0x47, 0x20, voiceVolume), table = 0x0e)
+                        else -> error("Unexpected voice query")
+                    }
+
+                    0x48 -> when (frame.payload[1].unsigned()) {
+                        1 -> voiceEnabled = frame.payload[2]
+                        0x20 -> voiceVolume = frame.payload[2]
+                        else -> error("Unexpected voice write")
+                    }
 
                     0x50 -> reply(byteArrayOf(0x51, 2, 1, 0, 0, 0, 1, 5, 1), table = 0x0e)
 
@@ -268,13 +629,48 @@ class Xm6SessionTest {
                     reply(byteArrayOf(0x05, inquiry, value.size.toByte()) + value)
                 }
 
-                0x06 -> reply(
-                    if (supportsStatus) {
-                        byteArrayOf(0x07, 0, 4, 0x6d, 0, 0x28, 0, 0x12, 0, 0xe2.toByte(), 0)
-                    } else {
-                        byteArrayOf(0x07, 0, 1, 0x6d, 0)
+                0x06 -> {
+                    val features = buildList {
+                        add(0x6d)
+                        if (supportsControls) {
+                            addAll(listOf(0x69, 0x25, 0xfc, 0xf1, 0xff, 0xd1, 0xd2, 0xd4))
+                        }
+                        if (supportsStatus) addAll(listOf(0x28, 0x12, 0xe2))
+                        if (supportsMedia) add(0xa1)
+                        if (supportsPriority) addAll(listOf(0xe3, 0xe7))
+                        if (supportsListening) addAll(listOf(0xeb, 0xe5))
+                        if (supportsPowerOff) add(0x23)
                     }
+                    reply(
+                        byteArrayOf(0x07, 0, features.size.toByte()) +
+                            features.flatMap { listOf(it.toByte(), 0.toByte()) }.toByteArray()
+                    )
+                }
+
+                0xa2 -> reply(
+                    byteArrayOf(0xa3.toByte(), 1, 0, playback, if (inCall) 1 else 0)
                 )
+
+                0xa4 -> {
+                    val action = frame.payload[3].unsigned()
+                    mediaActions += action
+                    if (action == 1) playback = 2
+                    if (action == 7) playback = 1
+                }
+
+                0xa6 -> reply(
+                    byteArrayOf(
+                        0xa7.toByte(),
+                        frame.payload[1],
+                        volumes.getValue(frame.payload[1].unsigned()).toByte()
+                    )
+                )
+
+                0xa8 -> {
+                    val fields = frame.payload.drop(1).map(Byte::unsigned)
+                    volumeWrites += fields
+                    volumes[fields[0]] = fields[1]
+                }
 
                 0x22 -> {
                     assertArrayEquals(byteArrayOf(0x22, 8), frame.payload)
@@ -283,14 +679,41 @@ class Xm6SessionTest {
 
                 0x12 -> reply(byteArrayOf(0x13, 2, 0x10))
 
-                0xe6 -> reply(byteArrayOf(0xe7.toByte(), 1, dsee))
+                0xe2 -> reply(byteArrayOf(0xe3.toByte(), 1, 0))
 
-                0xe8 -> {
-                    dseeWrites++
-                    if (applyDsee) dsee = frame.payload[2]
+                0xe6 -> {
+                    val inquiry = frame.payload[1]
+                    val value = when (inquiry.unsigned()) {
+                        1 -> byteArrayOf(dsee)
+                        4 -> byteArrayOf(cinema)
+                        5 -> byteArrayOf(priority)
+                        9 -> byteArrayOf(bgm, room)
+                        else -> error("Unexpected audio inquiry")
+                    }
+                    reply(byteArrayOf(0xe7.toByte(), inquiry) + value)
+                }
+
+                0xe8 -> when (frame.payload[1].unsigned()) {
+                    4 -> recordControl(frame.payload) { cinema = frame.payload[2] }
+
+                    5 -> recordControl(frame.payload) { priority = frame.payload[2] }
+
+                    9 -> recordControl(frame.payload) {
+                        bgm = frame.payload[2]
+                        room = frame.payload[3]
+                    }
+
+                    else -> {
+                        dseeWrites++
+                        if (applyDsee) dsee = frame.payload[2]
+                    }
                 }
 
                 NC_ASM_GET -> {
+                    if (frame.payload[1].unsigned() == 0x30) {
+                        reply(byteArrayOf(NC_ASM_RET.toByte(), 0x30, buttonCycle))
+                        return
+                    }
                     modeReads++
                     if (!ignoreModeRead) {
                         reply(
@@ -316,7 +739,58 @@ class Xm6SessionTest {
                     }
                 }
 
-                NC_ASM_SET -> sentSet = frame.payload
+                NC_ASM_SET -> {
+                    if (frame.payload[1].unsigned() == 0x30) {
+                        recordControl(frame.payload) { buttonCycle = frame.payload[2] }
+                    } else {
+                        sentSet = frame.payload
+                    }
+                }
+
+                0xd0 -> {
+                    val subject = when (frame.payload[1].unsigned()) {
+                        0xd1 -> "TOUCH_PANEL_SETTING"
+                        0xd4 -> "SIDETONE_SETTING"
+                        else -> "MULTIPOINT_SETTING"
+                    }.encodeToByteArray()
+                    reply(
+                        byteArrayOf(0xd1.toByte(), frame.payload[1], 0, 1, subject.size.toByte()) +
+                            subject + byteArrayOf(0)
+                    )
+                }
+
+                0xd6 -> {
+                    val value = namedSettings.getValue(frame.payload[1].unsigned()).toByte()
+                    reply(byteArrayOf(0xd7.toByte(), frame.payload[1], 0, value))
+                }
+
+                0xd8 -> recordControl(frame.payload) {
+                    namedSettings[frame.payload[1].unsigned()] = frame.payload[3].unsigned()
+                }
+
+                0xf6 -> reply(
+                    byteArrayOf(0xf7.toByte(), frame.payload[1]) +
+                        systemSettings.getValue(frame.payload[1].unsigned())
+                )
+
+                0xf8 -> recordControl(frame.payload) {
+                    val inquiry = frame.payload[1].unsigned()
+                    systemSettings[inquiry] = frame.payload.copyOfRange(2, frame.payload.size)
+                }
+
+                0xfa -> reply(byteArrayOf(0xfb.toByte(), 0x0c) + conversation)
+
+                0xfc -> recordControl(frame.payload) {
+                    conversation = frame.payload.drop(2).toByteArray()
+                }
+
+                0x24 -> recordControl(frame.payload) { }
+
+                0x26 -> reply(byteArrayOf(0x27, 5) + autoPower)
+
+                0x28 -> recordControl(frame.payload) {
+                    autoPower = frame.payload.drop(2).toByteArray()
+                }
 
                 else -> error("Unexpected command")
             }
@@ -327,7 +801,16 @@ class Xm6SessionTest {
             reply(byteArrayOf(NC_ASM_NOTIFY.toByte(), 0x19, status, enabled, 0, 1, 12, 1, 2))
         }
 
-        suspend fun notifyStatus(payload: ByteArray) = reply(payload)
+        private inline fun recordControl(payload: ByteArray, apply: () -> Unit) {
+            controlWrites += payload.map(Byte::unsigned)
+            if (applyControls) apply()
+        }
+
+        suspend fun notifyStatus(payload: ByteArray, table: Int = 0x0c) = reply(payload, table)
+
+        private fun peer(name: String, slot: Int): ByteArray =
+            "00:00:00:00:00:00".encodeToByteArray() +
+                byteArrayOf(slot.toByte(), 0, 0, 0, name.length.toByte()) + name.encodeToByteArray()
 
         private suspend fun reply(payload: ByteArray, table: Int = 0x0c) {
             incoming.send(MdrFrame(table, replySequence, payload).encode())

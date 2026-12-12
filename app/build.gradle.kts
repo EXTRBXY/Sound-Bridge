@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.extrbxy.soundbridge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 10
-        versionName = "0.1.6"
+        versionCode = 11
+        versionName = "0.2.0"
     }
 
     if (releaseStoreFile != null) {

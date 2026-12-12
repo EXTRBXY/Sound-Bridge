@@ -44,6 +44,27 @@ interface DeviceSession : Closeable {
 
     suspend fun setDsee(auto: Boolean): Boolean? = null
 
+    /** The callback grants the one write; it can refuse if foreground control ended. */
+    suspend fun writeLinkSetting(
+        change: LinkChange,
+        onWriteStarted: () -> Boolean
+    ): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
+    /** This operation is read-only and can run on a newly opened session. */
+    suspend fun verifyLinkSetting(change: LinkChange): SettingsIssue? =
+        SettingsIssue.LINK_UNVERIFIED
+
+    suspend fun controlMedia(action: MediaAction): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
+    suspend fun setVolume(channel: VolumeChannel, value: Int): SettingsIssue? =
+        SettingsIssue.UNAVAILABLE
+
+    suspend fun powerOff(onWriteStarted: () -> Boolean): Boolean = false
+
+    suspend fun setListening(change: ListeningChange): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
+    suspend fun setControl(change: ControlChange): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
     suspend fun readEqualizer(): EqualizerState? = null
 
     suspend fun setEqualizer(preset: Int, bands: List<Int>?): EqualizerState? = null

@@ -1,5 +1,6 @@
 package io.github.extrbxy.soundbridge.device
 
+import java.io.EOFException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -235,7 +236,8 @@ class ProbeControllerTest {
             assertTrue(session.statusQueries.isEmpty())
             controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
             runCurrent()
-            assertEquals(StatusQuery.entries, session.statusQueries)
+            val basic = StatusQuery.entries.filterNot(StatusQuery::settingsOnly)
+            assertEquals(basic, session.statusQueries)
             session.statusUpdates.value = HeadphoneStatus(battery = HeadphoneBattery(68, false))
             runCurrent()
             assertEquals(68, controller.state.value.headphoneStatus.battery?.percent)
@@ -262,7 +264,10 @@ class ProbeControllerTest {
         second.result.complete(AmbientMode.OFF)
         runCurrent()
         assertEquals(AmbientMode.OFF, controller.state.value.mode)
-        assertEquals(StatusQuery.entries - StatusQuery.BATTERY, second.statusQueries)
+        assertEquals(
+            StatusQuery.entries.filterNot { it.settingsOnly || it == StatusQuery.BATTERY },
+            second.statusQueries
+        )
     }
 
     @Test
@@ -292,6 +297,149 @@ class ProbeControllerTest {
         assertEquals(0, second.pressureReads)
     }
 
+    @Test
+    fun `extra controls load only on settings page and write through the queue`() = runTest {
+        val session = FakeSession()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        assertTrue(session.statusQueries.none(StatusQuery::settingsOnly))
+        controller.setHeadphoneControlsVisible(screen, true)
+        runCurrent()
+        assertEquals(StatusQuery.entries, session.statusQueries)
+        val change = ControlChange.Toggle(HeadphoneToggle.AUTO_PAUSE, false)
+        controller.setControl(change)
+        runCurrent()
+        assertTrue(session.controlWrites.isEmpty())
+        val known = HeadphoneControls(toggles = mapOf(HeadphoneToggle.AUTO_PAUSE to true))
+        session.statusUpdates.value = HeadphoneStatus(controls = known)
+        runCurrent()
+        controller.setControl(change)
+        controller.changeMode(AmbientMode.OFF)
+        runCurrent()
+        assertEquals(listOf(change), session.controlWrites)
+        assertTrue(session.targets.isEmpty())
+        assertEquals(known, controller.state.value.headphoneStatus.controls)
+        session.statusUpdates.value = HeadphoneStatus(
+            controls = known.copy(toggles = mapOf(HeadphoneToggle.AUTO_PAUSE to false))
+        )
+        session.controlResult.complete(null)
+        runCurrent()
+        assertTrue(change.matches(controller.state.value.headphoneStatus.controls))
+        assertFalse(controller.state.value.pending)
+    }
+
+    @Test
+    fun `Bluetooth write is never replayed after lost ACK`() = runTest {
+        val first = FakeSession().apply { linkDrops = true }
+        val fresh = FakeSession()
+        val change = LinkChange.Priority(ConnectionPriority.STABILITY)
+        var opens = 0
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+            when (++opens) {
+                1 -> first
+                2 -> throw EOFException()
+                else -> fresh
+            }
+        }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        first.statusUpdates.value = HeadphoneStatus(
+            connectionPriority = ConnectionPriority.SOUND_QUALITY
+        )
+        runCurrent()
+        controller.changeLinkSetting(change)
+        runCurrent()
+        assertTrue(first.closed)
+        assertTrue(controller.state.value.pending)
+        assertEquals(ControlStatus.CONNECTING, controller.state.value.status)
+        assertNull(controller.state.value.headphoneStatus.connectionPriority)
+        controller.changeMode(AmbientMode.OFF)
+        advanceTimeBy(1_801)
+        runCurrent()
+
+        assertEquals(3, opens)
+        assertEquals(listOf(change), first.linkWrites)
+        assertTrue(fresh.linkWrites.isEmpty())
+        assertEquals(listOf(change), fresh.linkReads)
+        assertTrue(fresh.targets.isEmpty())
+        assertEquals(
+            ConnectionPriority.STABILITY,
+            controller.state.value.headphoneStatus.connectionPriority
+        )
+        assertNull(controller.state.value.settingsIssue)
+        assertFalse(controller.state.value.pending)
+    }
+
+    @Test
+    fun `Bluetooth result stays unconfirmed after two failed reconnects`() = runTest {
+        val first = FakeSession().apply { linkDrops = true }
+        var opens = 0
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+            if (++opens == 1) first else throw EOFException()
+        }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        first.statusUpdates.value = HeadphoneStatus(
+            connectionPriority = ConnectionPriority.SOUND_QUALITY
+        )
+        runCurrent()
+        controller.changeLinkSetting(LinkChange.Priority(ConnectionPriority.STABILITY))
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(3, opens)
+        assertEquals(1, first.linkWrites.size)
+        assertEquals(SettingsIssue.LINK_UNVERIFIED, controller.state.value.settingsIssue)
+        assertEquals(ControlStatus.FAILED, controller.state.value.status)
+    }
+
+    @Test
+    fun `leaving the app prevents silent Bluetooth reconnects`() = runTest {
+        val first = FakeSession()
+        var opens = 0
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+            opens++
+            first
+        }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        first.statusUpdates.value = HeadphoneStatus(
+            connectionPriority = ConnectionPriority.SOUND_QUALITY
+        )
+        runCurrent()
+        controller.changeLinkSetting(LinkChange.Priority(ConnectionPriority.STABILITY))
+        runCurrent()
+        assertEquals(1, first.linkWrites.size)
+        controller.setSurfaceVisible(screen, false)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(1, opens)
+        assertEquals(SettingsIssue.LINK_UNVERIFIED, controller.state.value.settingsIssue)
+    }
+
+    @Test
+    fun `power off that loses the link pauses automatic reconnect`() = runTest {
+        val session = FakeSession()
+        var opens = 0
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+            opens++
+            session
+        }
+        session.statusUpdates.value = HeadphoneStatus(canPowerOff = true)
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        controller.powerOffHeadphones()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, opens)
+        assertEquals(1, session.powerOffWrites)
+        assertEquals(Pause.MANUAL, controller.state.value.selection.pause)
+        assertEquals(SettingsIssue.POWER_UNVERIFIED, controller.state.value.settingsIssue)
+        assertTrue(session.closed)
+    }
+
     private class FakeSession(override var ambientSettings: AmbientSettings? = null) :
         DeviceSession {
         val targets = mutableListOf<AmbientMode>()
@@ -304,6 +452,43 @@ class ProbeControllerTest {
         var timedOutQuery: StatusQuery? = null
         override val statusUpdates = MutableStateFlow(HeadphoneStatus())
         val statusQueries = mutableListOf<StatusQuery>()
+        var powerOffWrites = 0
+
+        override suspend fun powerOff(onWriteStarted: () -> Boolean): Boolean {
+            if (!onWriteStarted()) return false
+            powerOffWrites++
+            throw EOFException()
+        }
+
+        val linkWrites = mutableListOf<LinkChange>()
+        val linkReads = mutableListOf<LinkChange>()
+        var linkDrops = false
+
+        override suspend fun writeLinkSetting(
+            change: LinkChange,
+            onWriteStarted: () -> Boolean
+        ): SettingsIssue? {
+            if (!onWriteStarted()) return SettingsIssue.UNAVAILABLE
+            linkWrites += change
+            if (linkDrops) throw EOFException()
+            return null
+        }
+
+        override suspend fun verifyLinkSetting(change: LinkChange): SettingsIssue? {
+            linkReads += change
+            if (change is LinkChange.Priority) {
+                statusUpdates.value = HeadphoneStatus(connectionPriority = change.mode)
+            }
+            return null
+        }
+
+        val controlWrites = mutableListOf<ControlChange>()
+        val controlResult = CompletableDeferred<SettingsIssue?>()
+
+        override suspend fun setControl(change: ControlChange): SettingsIssue? {
+            controlWrites += change
+            return controlResult.await()
+        }
 
         override suspend fun readStatus(query: StatusQuery) {
             statusQueries += query

@@ -2,12 +2,28 @@ package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSettings
+import io.github.extrbxy.soundbridge.device.AudioCodec
+import io.github.extrbxy.soundbridge.device.ConnectionPriority
+import io.github.extrbxy.soundbridge.device.ControlChange
 import io.github.extrbxy.soundbridge.device.DeviceSession
 import io.github.extrbxy.soundbridge.device.EqualizerState
+import io.github.extrbxy.soundbridge.device.HeadphoneControls
+import io.github.extrbxy.soundbridge.device.HeadphoneMedia
 import io.github.extrbxy.soundbridge.device.HeadphoneStatus
+import io.github.extrbxy.soundbridge.device.HeadphoneToggle
+import io.github.extrbxy.soundbridge.device.LinkChange
+import io.github.extrbxy.soundbridge.device.ListeningChange
+import io.github.extrbxy.soundbridge.device.ListeningMode
+import io.github.extrbxy.soundbridge.device.ListeningSettings
+import io.github.extrbxy.soundbridge.device.MediaAction
+import io.github.extrbxy.soundbridge.device.SettingsIssue
 import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.StatusQuery
 import io.github.extrbxy.soundbridge.device.UnsupportedDeviceException
+import io.github.extrbxy.soundbridge.device.VolumeChannel
+import io.github.extrbxy.soundbridge.device.clear
+import io.github.extrbxy.soundbridge.device.isAvailable
+import io.github.extrbxy.soundbridge.device.matches
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import java.io.EOFException
 import java.io.IOException
@@ -32,6 +48,10 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private val status = MutableStateFlow(HeadphoneStatus())
     override val statusUpdates = status.asStateFlow()
     private var features = emptySet<Int>()
+    private var controls = Xm6Controls(features, false)
+    private var media = Xm6Media(features)
+    private var listening = Xm6Listening(features)
+    private val peers = Xm6Peers()
     private var supportsTable2 = false
     private var pressureProfileChecked = false
     private var pressureInquiry: Int? = null
@@ -74,11 +94,15 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
             throw UnsupportedDeviceException()
         }
         features = (3 until capabilities.size step 2).map { capabilities[it].unsigned() }.toSet()
+        controls = Xm6Controls(features, supportsTable2)
+        media = Xm6Media(features)
+        listening = Xm6Listening(features)
         if (0x6d !in features) {
             throw UnsupportedDeviceException()
         }
 
         val ambient = readSettledMode()
+        status.value = status.value.copy(canPowerOff = POWER_OFF_FEATURE in features)
         initialized = true
         return ambient.mode
     }
@@ -162,8 +186,315 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
                 if (Xm6Status.DSEE_FEATURE !in features) return
                 readStatusParam(Xm6Status.GET_AUDIO, Xm6Status.UPSCALING, Xm6Status.RET_AUDIO)
             }
+
+            StatusQuery.CONNECTION_PRIORITY -> {
+                val inquiry = Xm6Status.priorityInquiry(features) ?: return
+                readStatusParam(Xm6Status.GET_AUDIO, inquiry, Xm6Status.RET_AUDIO)
+            }
+
+            StatusQuery.MEDIA_STATE -> {
+                val player = media.player ?: return
+                readStatusParam(Xm6Media.GET_STATE, player, Xm6Media.RET_STATE)
+            }
+
+            StatusQuery.MUSIC_VOLUME, StatusQuery.CALL_VOLUME -> {
+                val channel = if (query == StatusQuery.CALL_VOLUME) {
+                    VolumeChannel.CALL
+                } else {
+                    VolumeChannel.MUSIC
+                }
+                val inquiry = media.volumeInquiry(channel) ?: return
+                readStatusParam(Xm6Media.GET_VOLUME, inquiry, Xm6Media.RET_VOLUME)
+            }
+
+            StatusQuery.PEERS -> {
+                val inquiry = peers.inquiry ?: return
+                exchange(
+                    byteArrayOf(Xm6Peers.GET.toByte(), inquiry.toByte()),
+                    Xm6Peers.RET,
+                    optionalReply = true,
+                    table = TABLE_2
+                )
+            }
+
+            StatusQuery.BGM_MODE, StatusQuery.CINEMA_MODE -> {
+                val inquiry = if (query == StatusQuery.BGM_MODE) {
+                    listening.bgmInquiry
+                } else {
+                    listening.cinemaInquiry
+                } ?: return
+                readStatusParam(Xm6Status.GET_AUDIO, inquiry, Xm6Status.RET_AUDIO)
+            }
+
+            StatusQuery.DSEE_ACTIVE -> {
+                if (Xm6Status.DSEE_FEATURE !in features) return
+                readStatusParam(
+                    Xm6Status.GET_AUDIO_STATUS,
+                    Xm6Status.UPSCALING,
+                    Xm6Status.RET_AUDIO_STATUS
+                )
+            }
+
+            else -> {
+                val route = controls.query(query) ?: return
+                readControl(route)
+            }
         }
     }
+
+    override suspend fun writeLinkSetting(
+        change: LinkChange,
+        onWriteStarted: () -> Boolean
+    ): SettingsIssue? {
+        check(initialized)
+        val current = status.value
+        if (current.codec == AudioCodec.LC3 ||
+            current.connectionPriority == ConnectionPriority.LOW_LATENCY ||
+            (change is LinkChange.Priority && change.mode == ConnectionPriority.LOW_LATENCY)
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val payload = readLink(change) ?: return SettingsIssue.UNAVAILABLE
+        if (payload.matches) return null
+        val write = when (change) {
+            is LinkChange.Multipoint -> byteArrayOf(
+                0xd8.toByte(),
+                payload.inquiry.toByte(),
+                0,
+                if (change.enabled) 0 else 1
+            )
+
+            is LinkChange.Priority -> {
+                if (payload.lowLatency) return SettingsIssue.UNAVAILABLE
+                val mode: Byte = if (change.mode == ConnectionPriority.SOUND_QUALITY) 0 else 1
+                val set = byteArrayOf(Xm6Status.SET_AUDIO.toByte(), payload.inquiry.toByte(), mode)
+                // Classic/LE variant carries an extra confirmation flag, after our own dialog.
+                if (payload.inquiry == 5) set + 0.toByte() else set
+            }
+        }
+        if (status.value.codec == AudioCodec.LC3 ||
+            status.value.connectionPriority == ConnectionPriority.LOW_LATENCY
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        if (!onWriteStarted()) return SettingsIssue.UNAVAILABLE
+        exchange(write, responseCommand = null)
+        return null
+    }
+
+    override suspend fun verifyLinkSetting(change: LinkChange): SettingsIssue? {
+        check(initialized)
+        var present = false
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(350)
+            val actual = readLink(change) ?: return@repeat
+            if (actual.matches) return null
+            present = true
+        }
+        return if (present) SettingsIssue.REJECTED else SettingsIssue.LINK_UNVERIFIED
+    }
+
+    private suspend fun readLink(change: LinkChange): LinkReading? = when (change) {
+        is LinkChange.Multipoint -> readMultipoint(change.enabled)
+        is LinkChange.Priority -> readPriority(change.mode)
+    }
+
+    private suspend fun readPriority(expected: ConnectionPriority): LinkReading? {
+        val inquiry = Xm6Status.priorityInquiry(features) ?: return null
+        val response = readStatusParam(Xm6Status.GET_AUDIO, inquiry, Xm6Status.RET_AUDIO)
+            ?: return null
+        val actual = Xm6Status.update(HeadphoneStatus(), response, features).connectionPriority
+            ?: return null
+        return LinkReading(inquiry, actual == expected, actual == ConnectionPriority.LOW_LATENCY)
+    }
+
+    private suspend fun readMultipoint(expected: Boolean): LinkReading? {
+        for (profile in generalProfiles) {
+            if (controls.multipointQuery() != null) break
+            val route = controls.query(profile) ?: continue
+            readControl(route)
+        }
+        val route = controls.multipointQuery() ?: return null
+        val response = readControl(route) ?: return null
+        val values = controls.update(HeadphoneControls(), response)
+        val actual = values.toggles[HeadphoneToggle.MULTIPOINT] ?: return null
+        return LinkReading(route.inquiry, actual == expected)
+    }
+
+    private data class LinkReading(
+        val inquiry: Int,
+        val matches: Boolean,
+        val lowLatency: Boolean = false
+    )
+
+    override suspend fun controlMedia(action: MediaAction): SettingsIssue? {
+        check(initialized)
+        val player = media.player ?: return SettingsIssue.UNAVAILABLE
+        val before = readPlayer(player) ?: return SettingsIssue.UNAVAILABLE
+        if (!before.controlAvailable || !status.value.media.controlAvailable) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val expected = when (action) {
+            MediaAction.PLAY -> true
+            MediaAction.PAUSE -> false
+            else -> null
+        }
+        if (expected != null && before.playing == expected) return null
+        exchange(media.action(player, action), responseCommand = null)
+        // Track keys are momentary. Never mark a track as changed or resend it on timeout.
+        if (expected == null) return null
+        return confirmMedia({ readPlayer(player)?.playing }) { it == expected }
+    }
+
+    override suspend fun setVolume(channel: VolumeChannel, value: Int): SettingsIssue? {
+        check(initialized)
+        if (value !in 0..100) return SettingsIssue.UNAVAILABLE
+        val player = media.player ?: return SettingsIssue.UNAVAILABLE
+        val inquiry = media.volumeInquiry(channel) ?: return SettingsIssue.UNAVAILABLE
+        val context = readPlayer(player) ?: return SettingsIssue.UNAVAILABLE
+        val inCall = channel == VolumeChannel.CALL
+        if (context.inCall != inCall) return SettingsIssue.UNAVAILABLE
+        val before = readVolume(channel, inquiry) ?: return SettingsIssue.UNAVAILABLE
+        // A notification may switch between music and a call during the volume query.
+        if (status.value.media.inCall != inCall) return SettingsIssue.UNAVAILABLE
+        if (before == value) return null
+        exchange(
+            byteArrayOf(Xm6Media.SET_VOLUME.toByte(), inquiry.toByte(), value.toByte()),
+            responseCommand = null
+        )
+        return confirmMedia({ readVolume(channel, inquiry) }) { it == value }
+    }
+
+    private suspend fun readPlayer(player: Int): HeadphoneMedia? =
+        readStatusParam(Xm6Media.GET_STATE, player, Xm6Media.RET_STATE)?.let {
+            media.update(HeadphoneMedia(), it)
+        }
+
+    private suspend fun readVolume(channel: VolumeChannel, inquiry: Int): Int? =
+        readStatusParam(Xm6Media.GET_VOLUME, inquiry, Xm6Media.RET_VOLUME)?.let {
+            media.update(HeadphoneMedia(), it).volume(channel)
+        }
+
+    private suspend fun <T> confirmMedia(
+        read: suspend () -> T?,
+        confirmed: (T) -> Boolean
+    ): SettingsIssue? {
+        var valid = false
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(150)
+            val actual = read() ?: return@repeat
+            if (confirmed(actual)) return null
+            valid = true
+        }
+        return if (valid) SettingsIssue.REJECTED else SettingsIssue.UNAVAILABLE
+    }
+
+    override suspend fun powerOff(onWriteStarted: () -> Boolean): Boolean {
+        check(initialized)
+        if (POWER_OFF_FEATURE !in features || !onWriteStarted()) return false
+        // Explicit user power-off, never the reset/factory value.
+        exchange(byteArrayOf(0x24, 0x03, 0x01), responseCommand = null)
+        return true
+    }
+
+    override suspend fun setListening(change: ListeningChange): SettingsIssue? {
+        check(initialized)
+        val before = readListening()
+        if (before.mode == null || status.value.media.inCall == true) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        if (change.matches(before)) return null
+        val restrictBgm = listening.bgmRestrictedOnLe && status.value.codec == AudioCodec.LC3
+        val command = when (change) {
+            is ListeningChange.Room -> {
+                if (before.mode != ListeningMode.BGM || restrictBgm) {
+                    return SettingsIssue.UNAVAILABLE
+                }
+                listening.bgm(true, change.value)
+            }
+
+            is ListeningChange.Mode -> {
+                val mode = change.value
+                if (mode !in before.available || (mode == ListeningMode.BGM && restrictBgm)) {
+                    return SettingsIssue.UNAVAILABLE
+                }
+                when (mode) {
+                    ListeningMode.BGM -> before.room?.let { listening.bgm(true, it) }
+
+                    ListeningMode.CINEMA -> listening.cinema(true)
+
+                    ListeningMode.STANDARD -> if (before.bgmEnabled == true) {
+                        before.room?.let { listening.bgm(false, it) }
+                    } else {
+                        listening.cinema(false)
+                    }
+                }
+            }
+        } ?: return SettingsIssue.UNAVAILABLE
+        exchange(command, responseCommand = null)
+        var secondWrite = false
+        var valid = false
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(150)
+            val actual = readListening()
+            if (actual.mode == null) return@repeat
+            if (change.matches(actual)) return null
+            valid = true
+            // Some variants retain the Cinema preference underneath an active BGM filter.
+            if (!secondWrite && change == ListeningChange.Mode(ListeningMode.STANDARD) &&
+                before.bgmEnabled == true && actual.bgmEnabled == false &&
+                actual.cinemaEnabled == true && status.value.media.inCall != true
+            ) {
+                val disableCinema = listening.cinema(false) ?: return SettingsIssue.UNAVAILABLE
+                exchange(disableCinema, responseCommand = null)
+                secondWrite = true
+                valid = false
+            }
+        }
+        if (!valid) status.value = status.value.copy(listening = listening.empty())
+        return if (valid) SettingsIssue.REJECTED else SettingsIssue.UNAVAILABLE
+    }
+
+    private suspend fun readListening(): ListeningSettings {
+        var current = listening.empty()
+        for (inquiry in listOfNotNull(listening.bgmInquiry, listening.cinemaInquiry)) {
+            val reply = readStatusParam(Xm6Status.GET_AUDIO, inquiry, Xm6Status.RET_AUDIO)
+            if (reply != null) current = listening.update(current, reply)
+        }
+        return current
+    }
+
+    override suspend fun setControl(change: ControlChange): SettingsIssue? {
+        check(initialized)
+        val route = controls.query(change) ?: return SettingsIssue.UNAVAILABLE
+        val read = readControl(route)
+            ?: return SettingsIssue.UNAVAILABLE
+        val before = controls.update(HeadphoneControls(), read, route.table2)
+        if (!change.isAvailable(before)) return SettingsIssue.UNAVAILABLE
+        if (change.matches(before)) return null
+        val write = controls.write(change, read) ?: return SettingsIssue.UNAVAILABLE
+        exchange(write, responseCommand = null, table = if (route.table2) TABLE_2 else TABLE_1)
+        var valid = false
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(150)
+            val actual = readControl(route)?.let {
+                controls.update(HeadphoneControls(), it, route.table2)
+            } ?: return@repeat
+            if (change.matches(actual)) return null
+            valid = valid || change.isAvailable(actual)
+        }
+        if (!valid) {
+            status.value = status.value.copy(controls = change.clear(status.value.controls))
+        }
+        return if (valid) SettingsIssue.REJECTED else SettingsIssue.UNAVAILABLE
+    }
+
+    private suspend fun readControl(route: Xm6Controls.Query): ByteArray? = exchange(
+        route.bytes,
+        route.reply,
+        optionalReply = true,
+        table = if (route.table2) TABLE_2 else TABLE_1
+    )
 
     override suspend fun setDsee(auto: Boolean): Boolean? {
         check(initialized)
@@ -271,29 +602,55 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         lastReceiveSequence = frame.sequence
         val command = frame.payload.firstOrNull()?.unsigned()
         if (command == null) return
-        if (!repeated && frame.type == TABLE_1 && initialized &&
-            (
-                command in statusNotifications ||
-                    (
-                        exchange?.table == TABLE_1 && command == exchange.responseCommand &&
-                            frame.payload.getOrNull(1)?.unsigned() == exchange.inquiry
-                        )
+        val matchedResponse = exchange != null && frame.type == exchange.table &&
+            command == exchange.responseCommand &&
+            frame.payload.getOrNull(1)?.unsigned() == exchange.inquiry
+        if (!repeated && initialized) {
+            val currentStatus = status.value
+            if (frame.type == TABLE_1 &&
+                (matchedResponse || command in tableOneStatusEvents)
+            ) {
+                val updated = Xm6Status.update(currentStatus, frame.payload, features)
+                status.value = updated.copy(
+                    controls = controls.update(updated.controls, frame.payload),
+                    media = media.update(updated.media, frame.payload),
+                    listening = listening.update(updated.listening, frame.payload)
                 )
-        ) {
-            status.value = Xm6Status.update(status.value, frame.payload, features)
+            }
+            if (frame.type == TABLE_2 &&
+                (matchedResponse || command == 0x49 || command == Xm6Peers.EVENT)
+            ) {
+                bindPeerCapabilities(frame.payload)
+                val list = peers.parse(frame.payload)
+                val refreshed = controls.update(
+                    currentStatus.controls,
+                    frame.payload,
+                    table2 = true
+                )
+                status.value = currentStatus.copy(
+                    controls = refreshed,
+                    peers = list ?: currentStatus.peers
+                )
+            }
         }
-        if (frame.type == TABLE_1 && command == NC_ASM_NOTIFY) {
+        if (frame.type == TABLE_1 && command == NC_ASM_NOTIFY &&
+            frame.payload.getOrNull(1)?.unsigned() == XM6_INQUIRY
+        ) {
             val reading = NcAsm.parse(frame.payload)
             if (reading?.settled != false) {
                 current = reading
                 if (initialized) onMode(reading?.mode)
             }
-        } else if (!repeated && exchange != null && frame.type == exchange.table &&
-            exchange.responseCommand == command
+        } else if (!repeated && matchedResponse) {
+            exchange.response.complete(frame.payload)
+        }
+    }
+
+    private fun bindPeerCapabilities(payload: ByteArray) {
+        if (payload.size >= 3 && payload[0].unsigned() == 0x07 &&
+            payload[1].unsigned() == 0 && payload.size == 3 + 2 * payload[2].unsigned()
         ) {
-            if (frame.payload.getOrNull(1)?.unsigned() == exchange.inquiry) {
-                exchange.response.complete(frame.payload)
-            }
+            peers.bind((3 until payload.size step 2).map { payload[it].unsigned() }.toSet())
         }
     }
 
@@ -339,13 +696,24 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
 
     companion object {
         val SERVICE: UUID = UUID.fromString("956C7B26-D49A-4BA8-B03F-B17D393CB6E2")
+        private const val POWER_OFF_FEATURE = 0x23
         private const val ACK = 0x01
         private const val TABLE_1 = 0x0c
         private const val TABLE_2 = 0x0e
-        private val statusNotifications = setOf(
+        private val generalProfiles = listOf(
+            StatusQuery.GENERAL_1_PROFILE,
+            StatusQuery.GENERAL_2_PROFILE,
+            StatusQuery.GENERAL_3_PROFILE,
+            StatusQuery.GENERAL_4_PROFILE
+        )
+
+        private val tableOneStatusEvents = setOf(
             Xm6Status.NOTIFY_POWER,
             Xm6Status.NOTIFY_COMMON,
-            Xm6Status.NOTIFY_AUDIO
-        )
+            Xm6Status.NOTIFY_AUDIO,
+            Xm6Status.NOTIFY_AUDIO_STATUS,
+            Xm6Media.EVENT_STATE,
+            Xm6Media.EVENT_VOLUME
+        ) + Xm6Controls.notifications
     }
 }

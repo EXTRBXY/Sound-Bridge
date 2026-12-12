@@ -50,13 +50,19 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSettings
+import io.github.extrbxy.soundbridge.device.ControlChange
 import io.github.extrbxy.soundbridge.device.ControlStatus
 import io.github.extrbxy.soundbridge.device.DeviceTarget
+import io.github.extrbxy.soundbridge.device.LinkChange
+import io.github.extrbxy.soundbridge.device.ListeningChange
+import io.github.extrbxy.soundbridge.device.MediaAction
 import io.github.extrbxy.soundbridge.device.Pause
 import io.github.extrbxy.soundbridge.device.ProbeState
+import io.github.extrbxy.soundbridge.device.VolumeChannel
 
 private enum class StudioPage { HOME, EQUALIZER, SETTINGS }
 
@@ -79,6 +85,13 @@ internal fun SoundBridgeScreen(
     onReadPressure: () -> Unit,
     onLoadSettings: () -> Unit,
     onDsee: (Boolean) -> Unit,
+    onControlChanged: (ControlChange) -> Unit,
+    onMediaAction: (MediaAction) -> Unit,
+    onVolume: (VolumeChannel, Int) -> Unit,
+    onLinkChange: (LinkChange) -> Unit,
+    onListening: (ListeningChange) -> Unit,
+    onPowerOff: () -> Unit,
+    onControlsVisible: (Boolean) -> Unit,
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
@@ -139,6 +152,10 @@ internal fun SoundBridgeScreen(
                         )
 
                         StudioPage.SETTINGS -> {
+                            LifecycleResumeEffect(Unit) {
+                                onControlsVisible(true)
+                                onPauseOrDispose { onControlsVisible(false) }
+                            }
                             Text(
                                 stringResource(R.string.studio_settings),
                                 style = MaterialTheme.typography.headlineMedium
@@ -152,6 +169,17 @@ internal fun SoundBridgeScreen(
                                 showActions = true
                             )
                             HeadphoneDetails(state, openingSony, onDsee)
+                            ListeningCard(state, openingSony, onListening)
+                            DeviceControlsCard(state, openingSony, onControlChanged)
+                            MediaAndConnectionCards(
+                                state,
+                                openingSony,
+                                onMediaAction,
+                                onVolume,
+                                onLinkChange
+                            )
+                            PowerOffButton(state, openingSony, onPowerOff)
+                            SettingsFeedback(state)
                             TileCard(
                                 R.string.cycle_tile_title,
                                 R.string.cycle_tile_description,
@@ -317,8 +345,14 @@ private fun HeadphoneDetails(state: ProbeState, openingSony: Boolean, onDsee: (B
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(dseeName)
+                    val label = when {
+                        !auto -> R.string.dsee_off
+                        details.dseeActive == true -> R.string.dsee_processing
+                        details.dseeActive == false -> R.string.dsee_standby
+                        else -> R.string.dsee_auto
+                    }
                     Text(
-                        stringResource(if (auto) R.string.dsee_auto else R.string.dsee_off),
+                        stringResource(label),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -333,7 +367,6 @@ private fun HeadphoneDetails(state: ProbeState, openingSony: Boolean, onDsee: (B
                 )
             }
         }
-        if (state.settingsIssue != null) SettingsFeedback(state)
     }
 }
 
@@ -480,4 +513,35 @@ private fun DevicePicker(
             TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
         }
     )
+}
+
+@Composable
+private fun PowerOffButton(state: ProbeState, openingSony: Boolean, onPowerOff: () -> Unit) {
+    if (state.status != ControlStatus.READY || !state.headphoneStatus.canPowerOff) return
+    var confirm by rememberSaveable(state.selection.target?.address) { mutableStateOf(false) }
+    val enabled = !openingSony && !state.pending
+    TextButton(onClick = { confirm = true }, enabled = enabled) {
+        Text(stringResource(R.string.power_off_headphones))
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.power_off_headphones)) },
+            text = { Text(stringResource(R.string.power_off_headphones_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirm = false
+                        onPowerOff()
+                    },
+                    enabled = enabled
+                ) { Text(stringResource(R.string.power_off_confirm_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
 }
