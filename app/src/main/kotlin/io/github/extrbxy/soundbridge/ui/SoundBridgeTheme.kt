@@ -12,12 +12,12 @@ import androidx.compose.ui.text.font.FontWeight
 import io.github.extrbxy.soundbridge.R
 
 private val lightColors = lightColorScheme(
-    onSurface = Color(0xFF2A211D),
-    onBackground = Color(0xFF2A211D),
-    surfaceContainerLowest = Color(0xFFFFFBF7),
-    surfaceContainerLow = Color(0xFFF6EEE7),
-    surfaceContainerHigh = Color(0xFFEDE0D6),
-    surfaceContainerHighest = Color(0xFFE5D7CC),
+    onSurface = Color(0xFF252923),
+    onBackground = Color(0xFF252923),
+    surfaceContainerLowest = Color(0xFFFFFCF5),
+    surfaceContainerLow = Color(0xFFF1ECE2),
+    surfaceContainerHigh = Color(0xFFE3DDD1),
+    surfaceContainerHighest = Color(0xFFD8D1C4),
     primaryContainer = Color(0xFFF0BE9E),
     onPrimaryContainer = Color(0xFF3C2011),
     secondary = Color(0xFF695346),
@@ -25,24 +25,24 @@ private val lightColors = lightColorScheme(
     secondaryContainer = Color(0xFFF0DCCD),
     onSecondaryContainer = Color(0xFF36271E),
     outline = Color(0xFF83736A),
-    outlineVariant = Color(0xFFD4C3B8)
+    outlineVariant = Color(0xFFD4CBBE)
 )
 
 private val darkColors = darkColorScheme(
-    onSurface = Color(0xFFF1E9DD),
-    onBackground = Color(0xFFF1E9DD),
-    surfaceContainerLowest = Color(0xFF121212),
-    surfaceContainerLow = Color(0xFF20201F),
-    surfaceContainerHigh = Color(0xFF2C2927),
-    surfaceContainerHighest = Color(0xFF393430),
-    primaryContainer = Color(0xFFCB906E),
+    onSurface = Color(0xFFF3F0E7),
+    onBackground = Color(0xFFF3F0E7),
+    surfaceContainerLowest = Color(0xFF161A18),
+    surfaceContainerLow = Color(0xFF202422),
+    surfaceContainerHigh = Color(0xFF303633),
+    surfaceContainerHighest = Color(0xFF383F3B),
+    primaryContainer = Color(0xFFF0B58E),
     onPrimaryContainer = Color(0xFF2C180F),
     secondary = Color(0xFFCAB6A9),
     onSecondary = Color(0xFF312820),
     secondaryContainer = Color(0xFF44352C),
     onSecondaryContainer = Color(0xFFF0DCCD),
     outline = Color(0xFF8F8177),
-    outlineVariant = Color(0xFF4E4540)
+    outlineVariant = Color(0xFF485149)
 )
 
 private val studioTypography = Typography().let {

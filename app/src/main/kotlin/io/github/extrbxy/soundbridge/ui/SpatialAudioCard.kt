@@ -20,11 +20,17 @@ import java.util.concurrent.Executor
 
 @Composable
 internal fun SpatialAudioCard(onSoundSettings: () -> Unit, onBluetoothSettings: () -> Unit) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        StudioStatusCard(R.string.spatial_audio_title, R.string.studio_android_unsupported)
+        return
+    }
     val context = LocalContext.current.applicationContext
     val spatializer =
         remember(context) { context.getSystemService(AudioManager::class.java)?.spatializer }
-            ?: return
+    if (spatializer == null) {
+        StudioStatusCard(R.string.spatial_audio_title, R.string.studio_status_no_data)
+        return
+    }
     var state by remember(spatializer) { mutableStateOf<AndroidSpatialState?>(null) }
     LifecycleResumeEffect(spatializer) {
         val monitor = AndroidSpatialMonitor(spatializer) { state = it }
@@ -34,12 +40,13 @@ internal fun SpatialAudioCard(onSoundSettings: () -> Unit, onBluetoothSettings: 
             state = null
         }
     }
-    val observed = state ?: return
+    val observed = state
+    if (observed == null) {
+        StudioStatusCard(R.string.spatial_audio_title, R.string.studio_status_no_data)
+        return
+    }
     StudioCard {
-        Text(
-            stringResource(R.string.spatial_audio_title),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.spatial_audio_title)
         Text(
             stringResource(R.string.spatial_audio_scope),
             color = MaterialTheme.colorScheme.onSurfaceVariant

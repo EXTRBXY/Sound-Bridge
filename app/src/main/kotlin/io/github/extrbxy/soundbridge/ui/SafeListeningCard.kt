@@ -29,29 +29,9 @@ internal fun SafeListeningCard(
     val mode = status.mode
     var pending by remember(status) { mutableStateOf<SafeListeningPreset?>(null) }
     StudioCard {
-        Text(
-            stringResource(R.string.safe_listening_title),
-            style = MaterialTheme.typography.titleLarge
-        )
-        Text(
-            stringResource(
-                when (status.mode?.recordingEnabled) {
-                    true -> R.string.safe_listening_recording_on
-                    false -> R.string.safe_listening_recording_off
-                    null -> R.string.safe_listening_recording_unknown
-                }
-            )
-        )
-        status.mode?.let { mode ->
-            Text(
-                stringResource(
-                    if (mode.previewEnabled) {
-                        R.string.safe_listening_preview_on
-                    } else {
-                        R.string.safe_listening_preview_off
-                    }
-                )
-            )
+        StudioHeading(R.string.safe_listening_title)
+        if (mode == null) {
+            Text(stringResource(R.string.safe_listening_recording_unknown))
         }
         Text(
             stringResource(R.string.safe_listening_history_note),

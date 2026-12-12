@@ -29,7 +29,7 @@ internal fun AdaptivePlacesCard(runtime: PlaceRuntime, onPreciseLocation: (() ->
     val config = runtime.config
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     StudioCard {
-        Text(stringResource(R.string.adaptive_places), style = MaterialTheme.typography.titleLarge)
+        StudioHeading(R.string.adaptive_places)
         Text(stringResource(R.string.adaptive_places_privacy))
         SettingSwitch(
             R.string.adaptive_places_enabled,

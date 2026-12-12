@@ -34,6 +34,7 @@ internal fun UpdateSection(
     val available = state.release?.let { stringResource(R.string.update_available, it.version) }
     if (showDetails) {
         StudioCard {
+            StudioHeading(R.string.studio_layout_updates)
             VersionLabel()
             if (available != null) Text(available)
             val status = when (state.status) {

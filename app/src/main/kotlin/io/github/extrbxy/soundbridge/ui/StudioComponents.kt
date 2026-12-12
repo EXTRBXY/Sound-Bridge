@@ -1,5 +1,6 @@
 package io.github.extrbxy.soundbridge.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,10 +17,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -26,13 +31,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
@@ -41,9 +50,28 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalStudioNested.current) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+        return
+    }
+    val minHeight = when (LocalStudioTile.current) {
+        StudioTile.TOUCH, StudioTile.AUTO_PAUSE,
+        StudioTile.HEAD_GESTURES, StudioTile.SIDETONE -> 136.dp
+
+        StudioTile.DSEE, StudioTile.MEDIA -> 112.dp
+
+        StudioTile.VOLUME -> 145.dp
+
+        else -> 0.dp
+    }
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
@@ -52,6 +80,63 @@ internal fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content
+        )
+    }
+}
+
+internal val LocalStudioTile = staticCompositionLocalOf<StudioTile?> { null }
+internal val LocalStudioNested = staticCompositionLocalOf { false }
+
+@Composable
+internal fun StudioHeading(label: Int, modifier: Modifier = Modifier) {
+    if (LocalStudioNested.current && LocalStudioTile.current?.title == label) return
+    Row(
+        modifier.semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        LocalStudioTile.current?.let { tile ->
+            Icon(
+                painterResource(tile.icon),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+internal fun StudioDisclosure(
+    label: Int,
+    expanded: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val state =
+        stringResource(
+            if (expanded) R.string.studio_layout_expanded else R.string.studio_layout_collapsed
+        )
+    TextButton(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            stateDescription =
+                state
+        },
+        enabled = enabled,
+        onClick = onClick
+    ) {
+        Text(
+            stringResource(label),
+            Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Icon(
+            painterResource(
+                if (expanded) R.drawable.ic_studio_collapse else R.drawable.ic_studio_expand
+            ),
+            contentDescription = null
         )
     }
 }
@@ -80,14 +165,15 @@ internal fun StudioLevelSlider(
     label: String,
     enabled: Boolean,
     onChange: (Int) -> Unit,
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    displayedValue: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
-    val accent = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.62f)
+    val accent = if (enabled) colors.primary else colors.outline.copy(alpha = 0.55f)
     val rail = colors.outline.copy(alpha = if (enabled) 0.7f else 0.35f)
     val majorMarks = colors.onSurfaceVariant.copy(alpha = if (enabled) 0.88f else 0.62f)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val readout = stringResource(R.string.studio_level_readout, level)
+    val readout = displayedValue ?: stringResource(R.string.studio_level_readout, level)
 
     Slider(
         value = level.coerceIn(1, 20).toFloat(),
@@ -151,7 +237,7 @@ internal fun StudioLevelSlider(
 }
 
 @Composable
-internal fun EqualizerPlot(confirmed: EqualizerState, bands: List<Int>) {
+internal fun EqualizerPlot(confirmed: EqualizerState, bands: List<Int>, height: Dp = 64.dp) {
     if (bands.size < 2 || bands.size != confirmed.frequencies.size ||
         confirmed.maxLevel <= 0
     ) {
@@ -163,7 +249,7 @@ internal fun EqualizerPlot(confirmed: EqualizerState, bands: List<Int>) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(Modifier.weight(1f).height(100.dp)) {
+        Canvas(Modifier.weight(1f).height(height)) {
             val left = 5.dp.toPx()
             val right = size.width - left
             if (right <= left) return@Canvas
@@ -194,7 +280,7 @@ internal fun EqualizerPlot(confirmed: EqualizerState, bands: List<Int>) {
             points.zipWithNext().forEach { (from, to) ->
                 drawLine(colors.primary, from, to, 2.dp.toPx(), StrokeCap.Round)
             }
-            points.forEach { drawCircle(colors.primary, radius = 3.dp.toPx(), center = it) }
+            points.forEach { drawCircle(colors.primary, radius = 1.8.dp.toPx(), center = it) }
         }
         // The graph is optional context; the accessible band sliders provide the actual values.
         Text(

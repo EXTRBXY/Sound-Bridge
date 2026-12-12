@@ -10,7 +10,7 @@ import io.github.extrbxy.soundbridge.device.ProbeState
 internal fun AmbientMode?.label(): Int = when (this) {
     AmbientMode.NOISE_CANCELLING -> R.string.mode_anc
     AmbientMode.AMBIENT_SOUND -> R.string.mode_ambient
-    AmbientMode.OFF -> R.string.mode_off
+    AmbientMode.OFF -> R.string.studio_sound_off
     null -> R.string.mode_unknown
 }
 

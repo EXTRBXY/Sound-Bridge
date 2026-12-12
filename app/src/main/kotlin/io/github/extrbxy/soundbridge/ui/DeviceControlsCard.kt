@@ -2,12 +2,15 @@ package io.github.extrbxy.soundbridge.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,9 +22,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.device.ButtonCycle
@@ -57,6 +63,20 @@ internal fun DeviceControlsCard(
             SettingSwitch(toggle.label(), value, enabled) {
                 onChange(ControlChange.Toggle(toggle, it))
             }
+            val hint = when (toggle) {
+                HeadphoneToggle.TOUCH -> R.string.studio_touch_hint
+                HeadphoneToggle.AUTO_PAUSE -> R.string.studio_auto_pause_hint
+                HeadphoneToggle.HEAD_GESTURES -> R.string.studio_gesture_hint
+                HeadphoneToggle.SIDETONE -> R.string.studio_sidetone_hint
+                else -> null
+            }
+            if (hint != null) {
+                Text(
+                    stringResource(hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         return
     }
@@ -71,7 +91,7 @@ internal fun DeviceControlsCard(
             }
             StudioCard {
                 if (guidance != null) {
-                    SettingSwitch(R.string.voice_guidance, guidance, enabled) {
+                    SettingSwitch(R.string.studio_voice_enabled, guidance, enabled) {
                         onChange(ControlChange.Toggle(HeadphoneToggle.VOICE_GUIDANCE, it))
                     }
                 }
@@ -98,8 +118,9 @@ internal fun DeviceControlsCard(
         StudioTile.BUTTON_CYCLE -> {
             val cycle = settings.buttonCycle ?: return
             StudioCard {
+                Text(stringResource(R.string.studio_button_single_press))
                 Choice(
-                    R.string.button_cycle,
+                    R.string.studio_button_modes,
                     cycle,
                     ButtonCycle.entries,
                     ButtonCycle::label,
@@ -127,6 +148,10 @@ internal fun DeviceControlsCard(
             SettingSwitch(R.string.speak_to_chat, talking, enabled) {
                 onChange(ControlChange.Toggle(HeadphoneToggle.SPEAK_TO_CHAT, it))
             }
+            Text(
+                stringResource(R.string.studio_chat_hint),
+                style = MaterialTheme.typography.bodySmall
+            )
             if (talking) {
                 settings.sensitivity?.let { sensitivity ->
                     Choice(
@@ -164,7 +189,11 @@ internal fun SettingSwitch(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, modifier = Modifier.weight(1f))
+        if (LocalStudioTile.current?.title == label && !LocalStudioNested.current) {
+            StudioHeading(label, Modifier.weight(1f))
+        } else {
+            Text(title, modifier = Modifier.weight(1f))
+        }
         Switch(
             checked = checked,
             onCheckedChange = change,
@@ -184,24 +213,56 @@ internal fun <T> Choice(
     onChange: (T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Text(
-        stringResource(title),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium
-    )
-    Box {
-        TextButton(onClick = { expanded = true }, enabled = enabled) {
-            Text(stringResource(label(current)))
+    if (options.size == 2) {
+        Text(stringResource(title), style = MaterialTheme.typography.bodyMedium)
+    } else {
+        val summary =
+            stringResource(
+                R.string.studio_choice_summary,
+                stringResource(title),
+                stringResource(label(current))
+            )
+        val expansion =
+            stringResource(
+                if (expanded) R.string.studio_layout_expanded else R.string.studio_layout_collapsed
+            )
+        TextButton(
+            enabled = enabled || expanded,
+            onClick = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                stateDescription =
+                    expansion
+            }
+        ) {
+            Text(summary, Modifier.weight(1f))
+            Icon(
+                painterResource(
+                    if (expanded) R.drawable.ic_studio_collapse else R.drawable.ic_studio_expand
+                ),
+                contentDescription = null
+            )
         }
-        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+    }
+    if (options.size == 2 || expanded) {
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
             options.forEach { value ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(label(value))) },
-                    onClick = {
-                        expanded = false
-                        if (current != value) onChange(value)
-                    }
-                )
+                Row(
+                    Modifier.fillMaxWidth()
+                        .selectable(
+                            selected = current == value,
+                            enabled = enabled,
+                            role = Role.RadioButton,
+                            onClick = {
+                                expanded = false
+                                if (current != value) onChange(value)
+                            }
+                        ).heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = current == value, onClick = null, enabled = enabled)
+                    Text(stringResource(label(value)))
+                }
             }
         }
     }
@@ -226,7 +287,7 @@ private fun ButtonCycle.label(): Int = when (this) {
 
 private fun PowerMode.label(): Int = when (this) {
     PowerMode.WHEN_REMOVED -> R.string.power_when_removed
-    PowerMode.OFF -> R.string.dsee_off
+    PowerMode.OFF -> R.string.studio_power_no_auto
 }
 
 private fun ConversationSensitivity.label(): Int = when (this) {

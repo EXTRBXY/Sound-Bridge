@@ -29,6 +29,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,7 +40,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +50,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -67,8 +70,6 @@ import io.github.extrbxy.soundbridge.device.Pause
 import io.github.extrbxy.soundbridge.device.ProbeState
 import io.github.extrbxy.soundbridge.device.SafeListeningChange
 import io.github.extrbxy.soundbridge.device.VolumeChannel
-
-private enum class StudioPage { HOME, EQUALIZER }
 
 @Composable
 internal fun SoundBridgeScreen(
@@ -114,20 +115,26 @@ internal fun SoundBridgeScreen(
     pressureJournalSection: @Composable () -> Unit,
     versionSection: @Composable (showDetails: Boolean, showPrompt: Boolean) -> Unit
 ) {
-    var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var additionalExpanded by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf<StudioCategory?>(null) }
     val screenScroll = rememberScrollState()
-    val equalizerScroll = rememberScrollState()
-    LaunchedEffect(page) { if (page == StudioPage.EQUALIZER) equalizerScroll.scrollTo(0) }
-    BackHandler(enabled = page != StudioPage.HOME || editing) {
-        if (editing) editing = false else page = StudioPage.HOME
+    val sectionState = rememberSaveableStateHolder()
+    BackHandler(enabled = editing) { editing = false }
+    val category = selectedCategory?.takeIf { target ->
+        studioLayout.hidden.any { it.category == target }
     }
-    val displayedSections = if (page == StudioPage.HOME && !editing) {
-        studioLayout.visible + if (additionalExpanded) studioLayout.hidden else emptyList()
+    val hidden = if (additionalExpanded && !editing) {
+        val labels = mutableMapOf<StudioTile, String>()
+        for (tile in studioLayout.hidden) {
+            labels[tile] = stringResource(tile.title) + " " + stringResource(tile.category.title)
+        }
+        matchingStudioTiles(studioLayout.hidden, category, search, labels)
     } else {
         emptyList()
     }
+    val displayedSections = if (!editing) studioLayout.visible + hidden else emptyList()
     val controlsVisible = displayedSections.any { it.needsExtendedStatus }
     LifecycleResumeEffect(controlsVisible) {
         if (controlsVisible) onControlsVisible(true)
@@ -140,15 +147,18 @@ internal fun SoundBridgeScreen(
                 openingSony,
                 onChooseDevice,
                 onConnect,
-                onDisconnect,
-                showActions = true
+                onDisconnect
             )
 
             StudioTile.AMBIENT -> ModeControls(state, openingSony, onMode, onApplyAmbient)
 
-            StudioTile.EQUALIZER -> EqualizerOverview(state, onOpen = {
-                page = StudioPage.EQUALIZER
-            })
+            StudioTile.EQUALIZER -> StudioEqualizer(
+                state,
+                openingSony,
+                onLoadSettings,
+                onApplyPreset,
+                onApplyBands
+            )
 
             StudioTile.PRESSURE -> SoundPressureCard(
                 state,
@@ -241,110 +251,88 @@ internal fun SoundBridgeScreen(
         }
     }
 
+    val feedback = state.settingsIssue?.let { stringResource(it.feedbackLabel()) }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(feedback) {
+        if (feedback != null) snackbar.showSnackbar(feedback)
+    }
     SoundBridgeTheme {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
             containerColor = MaterialTheme.colorScheme.surface,
             contentWindowInsets = WindowInsets.safeDrawing
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
-                    if (page == StudioPage.HOME) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (editing) R.string.studio_layout_edit else R.string.app_name
-                                ),
-                                modifier = Modifier.weight(1f),
-                                style = if (editing) {
-                                    MaterialTheme.typography.titleLarge
-                                } else {
-                                    MaterialTheme.typography.headlineMedium
-                                }
-                            )
-                            if (editing) {
-                                TextButton(onClick = { editing = false }) {
-                                    Text(stringResource(R.string.studio_layout_done))
-                                }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(painterResource(R.drawable.ic_soundbridge), contentDescription = null)
+                        Text(
+                            stringResource(
+                                if (editing) R.string.studio_layout_edit else R.string.app_name
+                            ),
+                            modifier = Modifier.weight(1f).padding(start = 10.dp),
+                            style = if (editing) {
+                                MaterialTheme.typography.titleLarge
                             } else {
-                                IconButton(onClick = { editing = true }) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_studio_edit),
-                                        contentDescription = stringResource(
-                                            R.string.studio_layout_edit
-                                        )
-                                    )
-                                }
+                                MaterialTheme.typography.headlineMedium
+                            }
+                        )
+                        if (editing) {
+                            TextButton(onClick = { editing = false }) {
+                                Text(stringResource(R.string.studio_layout_done))
+                            }
+                        } else {
+                            IconButton(onClick = { editing = true }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_studio_edit),
+                                    contentDescription = stringResource(R.string.studio_layout_edit)
+                                )
                             }
                         }
                     }
-                    if (editing && page == StudioPage.HOME) {
+                    if (editing) {
                         StudioLayoutEditor(studioLayout, onLayout, Modifier.weight(1f))
                     } else {
                         Column(
-                            Modifier.fillMaxWidth()
-                                .verticalScroll(
-                                    if (page ==
-                                        StudioPage.HOME
-                                    ) {
-                                        screenScroll
-                                    } else {
-                                        equalizerScroll
-                                    }
-                                )
+                            Modifier.fillMaxWidth().verticalScroll(screenScroll)
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (page == StudioPage.EQUALIZER) {
-                                TextButton(onClick = { page = StudioPage.HOME }) {
-                                    Text(stringResource(R.string.back_to_home))
+                            for (tile in studioLayout.visible) {
+                                key(tile) {
+                                    sectionState.SaveableStateProvider(tile.stableId) {
+                                        StudioSection(tile, state) { card(tile, true) }
+                                    }
                                 }
-                                EqualizerSettings(
-                                    state,
-                                    onLoadSettings,
-                                    onApplyPreset,
-                                    onApplyBands
+                            }
+                            if (studioLayout.hidden.isNotEmpty()) {
+                                AdditionalSectionsToggle(
+                                    additionalExpanded,
+                                    onToggle = { additionalExpanded = !additionalExpanded }
                                 )
-                            } else {
-                                SettingsFeedback(state)
-                                for (tile in studioLayout.visible) {
-                                    key(tile) {
-                                        val disconnected = state.status != ControlStatus.READY
-                                        if (tile.needsExtendedStatus && disconnected &&
-                                            tile != StudioTile.DETAILS
-                                        ) {
-                                            StudioCard {
-                                                Text(
-                                                    stringResource(tile.title),
-                                                    style = MaterialTheme.typography.titleLarge
-                                                )
-                                                Text(
-                                                    stringResource(
-                                                        R.string.studio_layout_connect_to_use
-                                                    )
-                                                )
-                                            }
-                                        } else {
-                                            card(tile, true)
-                                        }
-                                    }
-                                }
-                                if (studioLayout.hidden.isNotEmpty()) {
-                                    AdditionalSectionsToggle(
-                                        additionalExpanded,
-                                        onToggle = { additionalExpanded = !additionalExpanded }
+                                if (additionalExpanded) {
+                                    StudioCatalogFilter(
+                                        search,
+                                        { search = it },
+                                        category,
+                                        { selectedCategory = it },
+                                        studioLayout.hidden
                                     )
-                                    if (additionalExpanded) {
-                                        for (tile in studioLayout.hidden) {
-                                            key(tile) { card(tile, false) }
-                                        }
-                                        AdditionalSectionsToggle(
-                                            expanded = true,
-                                            onToggle = { additionalExpanded = false }
-                                        )
+                                    if (hidden.isEmpty()) {
+                                        Text(stringResource(R.string.studio_catalog_empty))
                                     }
+                                    for (tile in hidden) {
+                                        key(tile) {
+                                            StudioSection(tile, state) { card(tile, false) }
+                                        }
+                                    }
+                                    AdditionalSectionsToggle(
+                                        expanded = true,
+                                        onToggle = { additionalExpanded = false }
+                                    )
                                 }
                             }
                         }
@@ -388,100 +376,88 @@ private fun DeviceCard(
     openingSony: Boolean,
     onChooseDevice: () -> Unit,
     onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    showActions: Boolean = false
+    onDisconnect: () -> Unit
 ) {
     val target = state.selection.target
     val connected = state.status == ControlStatus.READY
     val connecting = state.status == ControlStatus.CONNECTING
-    // Connection stays ready while a command awaits confirmation. Keep its label and layout.
-    val connectionLabel = if (connected && state.pending) {
+    val connectionLabel = if (connected &&
+        state.pending
+    ) {
         R.string.status_connected
     } else {
         state.statusLabel()
     }
+    val chooseLabel = stringResource(R.string.select_device)
     StudioCard {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                painterResource(R.drawable.ic_studio_headphones),
+                painterResource(R.drawable.ic_panel_connection),
                 contentDescription = null,
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(34.dp),
                 tint = MaterialTheme.colorScheme.onSurface
             )
-            Column(
-                Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                if (target != null) {
-                    Text(target.label, style = MaterialTheme.typography.titleLarge)
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    target?.label ?: stringResource(R.string.no_device),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     stringResource(connectionLabel),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (showActions && connected) {
-                    val timing = state.lastSwitchMillis
-                    Text(
-                        if (timing == null) "" else stringResource(R.string.switch_timing, timing),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        minLines = 1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
-            Box(Modifier.widthIn(min = 45.dp), contentAlignment = Alignment.CenterEnd) {
-                val battery = state.headphoneStatus.battery?.takeIf { connected }
-                if (battery != null) {
-                    val label = if (battery.charging) {
-                        R.string.battery_charging
-                    } else {
-                        R.string.battery_percent
-                    }
-                    val descriptionLabel = if (battery.charging) {
-                        R.string.battery_charging_desc
-                    } else {
-                        R.string.battery_desc
-                    }
-                    val description = stringResource(descriptionLabel, battery.percent)
-                    Text(
-                        stringResource(label, battery.percent),
-                        modifier = Modifier.clearAndSetSemantics {
-                            contentDescription = description
-                        },
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1
-                    )
+            val battery = state.headphoneStatus.battery?.takeIf { connected }
+            Column(
+                Modifier.widthIn(min = 60.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                val label = when {
+                    battery == null -> "—"
+                    battery.charging -> stringResource(R.string.battery_charging, battery.percent)
+                    else -> stringResource(R.string.battery_percent, battery.percent)
                 }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum")
+                )
+                Text(
+                    stringResource(R.string.studio_battery),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             StudioBusyIndicator(
                 busy = connecting || state.pending,
-                description = if (connected && state.pending) {
-                    stringResource(R.string.status_switching)
-                } else {
-                    null
-                }
+                description = stringResource(R.string.status_switching)
             )
         }
-        if (target == null || showActions) {
-            TextButton(onClick = onChooseDevice, enabled = !openingSony) {
-                Text(stringResource(R.string.select_device))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = onChooseDevice,
+                enabled = !openingSony,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(chooseLabel)
             }
-        }
-        if (target != null && (showActions || (!connected && !connecting))) {
             TextButton(
                 onClick = if (connected || connecting) onDisconnect else onConnect,
-                enabled = !openingSony
+                enabled = !openingSony && target != null,
+                modifier = Modifier.weight(1f)
             ) {
                 val action = when {
-                    connected || connecting -> R.string.disconnect_device
+                    connecting -> R.string.studio_connect_cancel
+                    connected -> R.string.disconnect_device
                     state.selection.pause == Pause.SONY_HANDOFF -> R.string.return_control
                     else -> R.string.connect_device
                 }
@@ -495,12 +471,17 @@ private fun DeviceCard(
 private fun HeadphoneDetails(state: ProbeState) {
     val details = state.headphoneStatus
     StudioCard {
-        Text(
-            stringResource(R.string.headphone_details),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.headphone_details)
         Text(stringResource(R.string.headphone_codec, details.codec?.label ?: "—"))
         Text(stringResource(R.string.headphone_firmware, details.firmware ?: "—"))
+        if (state.status !=
+            ControlStatus.READY
+        ) {
+            Text(stringResource(R.string.studio_status_no_connection))
+        }
+        state.lastSwitchMillis?.takeIf { state.status == ControlStatus.READY }?.let {
+            Text(stringResource(R.string.switch_timing, it))
+        }
     }
 }
 
@@ -518,7 +499,7 @@ private fun DseeCard(state: ProbeState, openingSony: Boolean, onDsee: (Boolean) 
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text(dseeName)
+                StudioHeading(R.string.headphone_dsee)
                 val label = when {
                     !auto -> R.string.dsee_off
                     details.dseeActive == true -> R.string.dsee_processing
@@ -553,11 +534,12 @@ private fun ModeControls(
     val ready = state.status == ControlStatus.READY
     val enabled = ready && !state.pending && !state.settingsPending && !openingSony
     val colors = MaterialTheme.colorScheme
+    val confirmed = state.ambientSettings.takeIf {
+        ready && state.mode == AmbientMode.AMBIENT_SOUND
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     StudioCard {
-        Text(
-            stringResource(R.string.studio_sound_title),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.studio_sound_title)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.surface,
@@ -578,20 +560,34 @@ private fun ModeControls(
                 }
             }
         }
-        if (ready && state.mode == AmbientMode.AMBIENT_SOUND) {
-            val confirmed = state.ambientSettings
-            if (confirmed != null) {
-                AmbientControls(
-                    confirmed,
-                    enabled,
-                    onApplyAmbient,
-                    settingsIssue = state.settingsIssue
-                )
-            } else {
-                Text(stringResource(R.string.headphone_settings_not_read))
-            }
+        val modeLabel = when {
+            !ready -> stringResource(R.string.studio_status_no_connection)
+            state.mode == null -> stringResource(R.string.studio_status_reading)
+            else -> stringResource(R.string.studio_current_mode, stringResource(state.mode.label()))
         }
-        if (state.settingsIssue != null) SettingsFeedback(state)
+        Text(
+            modeLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
+        AmbientLevelRow(confirmed, enabled, state.settingsIssue, onApplyAmbient)
+        StudioDisclosure(
+            R.string.studio_transparency_settings,
+            expanded,
+            enabled = confirmed != null || expanded,
+            onClick = { expanded = !expanded }
+        )
+        if (expanded && confirmed != null) {
+            AmbientControls(
+                confirmed,
+                enabled,
+                onApplyAmbient,
+                state.settingsIssue,
+                showLevel = false
+            )
+        }
     }
 }
 
@@ -641,7 +637,7 @@ private fun TileCard(
     onAdd: () -> Unit
 ) {
     StudioCard {
-        Text(stringResource(title), style = MaterialTheme.typography.titleLarge)
+        StudioHeading(title)
         Text(stringResource(description))
         Button(onClick = onAdd, enabled = enabled) { Text(stringResource(action)) }
     }
@@ -693,8 +689,11 @@ private fun PowerOffButton(state: ProbeState, openingSony: Boolean, onPowerOff: 
     if (state.status != ControlStatus.READY || !state.headphoneStatus.canPowerOff) return
     var confirm by rememberSaveable(state.selection.target?.address) { mutableStateOf(false) }
     val enabled = !openingSony && !state.pending
-    TextButton(onClick = { confirm = true }, enabled = enabled) {
-        Text(stringResource(R.string.power_off_headphones))
+    StudioCard {
+        StudioHeading(R.string.studio_layout_power)
+        TextButton(onClick = { confirm = true }, enabled = enabled) {
+            Text(stringResource(R.string.power_off_headphones))
+        }
     }
     if (confirm) {
         AlertDialog(

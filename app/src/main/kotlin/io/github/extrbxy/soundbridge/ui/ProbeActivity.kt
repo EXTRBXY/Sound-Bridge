@@ -169,14 +169,25 @@ class ProbeActivity : ComponentActivity() {
                         adaptive.runningInBackground,
                         state.status == ControlStatus.READY &&
                             (places.config.enabled || (motion.enabled && motion.permitted)),
+                        state.status == ControlStatus.READY,
                         ::startAdaptiveBackground,
                         { stopService(AdaptiveService.intent(this)) }
                     )
                 },
-                pressureJournalSection = { PressureJournalCard(app.pressureJournal) },
+                pressureJournalSection = {
+                    PressureJournalCard(
+                        app.pressureJournal,
+                        StudioTile.PRESSURE in app.studioLayout.layout.visible
+                    )
+                },
                 versionSection = { showDetails, showPrompt ->
                     if (BuildConfig.DEBUG) {
-                        if (showDetails) VersionLabel()
+                        if (showDetails) {
+                            StudioCard {
+                                StudioHeading(R.string.studio_layout_updates)
+                                VersionLabel()
+                            }
+                        }
                     } else {
                         val update by app.updates.state.collectAsStateWithLifecycle()
                         UpdateSection(

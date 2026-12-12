@@ -1,19 +1,24 @@
 package io.github.extrbxy.soundbridge.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,16 +27,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.device.AmbientSensitivity
@@ -43,84 +50,300 @@ import io.github.extrbxy.soundbridge.device.SettingsIssue
 import kotlin.math.roundToInt
 
 @Composable
-internal fun EqualizerSettings(
+internal fun StudioEqualizer(
     state: ProbeState,
+    openingSony: Boolean,
     onLoad: () -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit
 ) {
     val ready = state.status == ControlStatus.READY
-    val enabled = ready && !state.pending && !state.settingsPending
-    var initialReadRequested by remember(ready, state.selection.target) { mutableStateOf(false) }
-    LaunchedEffect(enabled, initialReadRequested) {
-        if (enabled && !initialReadRequested) {
-            initialReadRequested = true
-            if (state.equalizer == null) onLoad()
+    val enabled = ready && !openingSony && !state.pending && !state.settingsPending
+    val confirmed = state.equalizer.takeIf { ready }
+    var requested by remember(ready, state.selection.target) { mutableStateOf(false) }
+    var presetsExpanded by rememberSaveable { mutableStateOf(false) }
+    var editExpanded by rememberSaveable { mutableStateOf(false) }
+    var copyTarget by remember(state.selection.target, confirmed?.preset) {
+        mutableStateOf<Int?>(null)
+    }
+    var recent by rememberSaveable(state.selection.target?.address) {
+        mutableStateOf(arrayListOf<Int>())
+    }
+    LaunchedEffect(enabled, ready, requested, confirmed) {
+        if (enabled && !requested) {
+            requested = true
+            if (confirmed == null) onLoad()
         }
     }
+    LaunchedEffect(confirmed?.preset) {
+        confirmed?.preset?.let { preset ->
+            recent = ArrayList((listOf(preset) + recent).distinct().take(6))
+        }
+    }
+    val available = confirmed?.supportedPresets.orEmpty().distinct()
+    val quick = quickEqualizerPresets(available, confirmed?.preset, recent)
+    val writable = available.filter { it in 0xa0..0xa4 }
+    val target = confirmed?.preset?.takeIf(writable::contains) ?: copyTarget
+    val frequencies = confirmed?.frequencies.orEmpty()
+    val maxLevel = confirmed?.maxLevel ?: 0
+    val starting = confirmed?.bands?.takeIf {
+        it.size == frequencies.size && frequencies.size > 1 &&
+            maxLevel > 0
+    }
+    val reference = starting ?: List(frequencies.size) { maxLevel / 2 }
+    var preview by remember(confirmed, target) { mutableStateOf(reference) }
+    LaunchedEffect(enabled, state.settingsIssue) {
+        if (enabled) preview = reference
+    }
+    val changePreset: (Int) -> Unit = { preset ->
+        if (enabled && preset in available && preset != confirmed?.preset) {
+            editExpanded = false
+            copyTarget = null
+            onApplyPreset(preset)
+        }
+    }
+    StudioCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioHeading(R.string.studio_eq_title, Modifier.weight(1f))
+            StudioBusyIndicator(
+                state.settingsPending,
+                stringResource(R.string.status_switching)
+            )
+        }
+        val value = when {
+            confirmed != null -> stringResource(
+                R.string.eq_settings_current_preset,
+                presetName(confirmed.preset)
+            )
 
+            !ready -> stringResource(R.string.studio_status_no_connection)
+
+            state.settingsIssue != null -> stringResource(R.string.studio_status_no_data)
+
+            else -> stringResource(R.string.studio_status_reading)
+        }
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            repeat(3) { index ->
+                val preset = quick.getOrNull(index)
+                StudioPresetButton(
+                    preset?.let { presetName(it) } ?: "—",
+                    preset != null && confirmed?.preset == preset,
+                    enabled && preset != null,
+                    Modifier.weight(1f)
+                ) { if (preset != null) changePreset(preset) }
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth().height(64.dp)
+                .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (confirmed != null && (starting != null || (editExpanded && target != null))) {
+                EqualizerPlot(
+                    confirmed,
+                    if (editExpanded &&
+                        target != null
+                    ) {
+                        preview
+                    } else {
+                        starting.orEmpty()
+                    },
+                    62.dp
+                )
+            } else {
+                Text(
+                    stringResource(R.string.studio_eq_curve_unavailable),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        StudioDisclosure(
+            R.string.studio_eq_all_presets,
+            presetsExpanded,
+            enabled = enabled && available.isNotEmpty(),
+            onClick = { presetsExpanded = !presetsExpanded }
+        )
+        if (presetsExpanded && confirmed != null) {
+            Column(Modifier.selectableGroup()) {
+                for (preset in available) {
+                    ChoiceRow(presetName(preset), preset == confirmed.preset, enabled) {
+                        changePreset(preset)
+                    }
+                }
+            }
+        }
+        StudioDisclosure(
+            R.string.studio_eq_edit_bands,
+            editExpanded,
+            enabled = enabled && writable.isNotEmpty() && frequencies.size > 1 && maxLevel > 0,
+            onClick = {
+                editExpanded = !editExpanded
+                if (!editExpanded) copyTarget = null
+            }
+        )
+        if (editExpanded && confirmed != null && frequencies.size > 1 && maxLevel > 0) {
+            if (target == null && writable.isNotEmpty()) {
+                Text(stringResource(R.string.studio_eq_choose_copy_slot))
+                Column(Modifier.selectableGroup()) {
+                    for (preset in writable) {
+                        ChoiceRow(presetName(preset), false, enabled) { copyTarget = preset }
+                    }
+                }
+            } else if (target != null) {
+                Text(
+                    stringResource(R.string.studio_eq_auto_target, presetName(target)),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (starting == null) {
+                    Text(
+                        stringResource(R.string.studio_eq_flat_preview),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                val center = maxLevel / 2
+                frequencies.forEachIndexed { index, hz ->
+                    EqualizerBand(
+                        frequency = hz,
+                        signedLevel = preview[index] - center,
+                        min = -center,
+                        max = maxLevel - center,
+                        enabled = enabled,
+                        onChange = { level ->
+                            preview = preview.toMutableList().apply { set(index, level + center) }
+                        },
+                        onFinished = {
+                            if (enabled && preview != reference) onApplyBands(target, preview)
+                        }
+                    )
+                }
+            }
+        }
+        if (ready && state.settingsIssue != null) {
+            TextButton(onClick = onLoad, enabled = enabled) {
+                Text(stringResource(R.string.headphone_settings_refresh))
+            }
+        }
+    }
+}
+
+internal fun quickEqualizerPresets(
+    available: List<Int>,
+    selected: Int?,
+    recent: List<Int>
+): List<Int> = (listOfNotNull(0x00, selected) + recent + available)
+    .filter(available::contains)
+    .distinct()
+    .take(3)
+
+@Composable
+private fun StudioPresetButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(9.dp)
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = if (selected) colors.primaryContainer else colors.surface,
+        contentColor = when {
+            selected -> colors.onPrimaryContainer
+            enabled -> colors.onSurface
+            else -> colors.onSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            if (selected) colors.primaryContainer else colors.outlineVariant
+        )
+    ) {
+        Box(
+            Modifier.selectable(
+                selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+                .heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+internal fun SettingsIssue.feedbackLabel(): Int = when (this) {
+    SettingsIssue.UNAVAILABLE -> R.string.headphone_settings_unavailable
+    SettingsIssue.REJECTED -> R.string.headphone_settings_rejected
+    SettingsIssue.FAILED -> R.string.headphone_settings_failed
+    SettingsIssue.LINK_UNVERIFIED -> R.string.link_unverified
+    SettingsIssue.PEER_UNVERIFIED -> R.string.peer_connect_unverified
+    SettingsIssue.POWER_UNVERIFIED -> R.string.power_unverified
+}
+
+@Composable
+internal fun AmbientLevelRow(
+    confirmed: AmbientSettings?,
+    enabled: Boolean,
+    settingsIssue: SettingsIssue?,
+    onApply: (AmbientSettings, AmbientSettings) -> Unit
+) {
+    var level by remember(confirmed) { mutableStateOf(confirmed?.level ?: 1) }
+    // A refusal may leave confirmed settings unchanged; restore that actual reading.
+    LaunchedEffect(enabled, settingsIssue) {
+        if (enabled) level = confirmed?.level ?: 1
+    }
+    val label = stringResource(R.string.ambient_settings_level)
+    val readout = when {
+        confirmed == null -> "—"
+        confirmed.automatic -> stringResource(R.string.dsee_auto)
+        else -> stringResource(R.string.studio_level_readout, level)
+    }
     Row(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Text(label, Modifier.weight(1f))
         Text(
-            stringResource(R.string.studio_eq_title),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.headlineMedium
-        )
-        StudioBusyIndicator(
-            busy = state.settingsPending,
-            description = stringResource(R.string.status_switching)
+            readout,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
         )
     }
-
-    if (!ready) {
-        Text(stringResource(R.string.headphone_settings_connect))
-        return
-    }
-
-    SettingsFeedback(state)
-    EqualizerCard(state.equalizer, enabled, state.settingsIssue, onApplyPreset, onApplyBands)
-    TextButton(onClick = onLoad, enabled = enabled) {
-        Text(stringResource(R.string.headphone_settings_refresh))
-    }
-}
-
-@Composable
-internal fun SettingsFeedback(state: ProbeState) {
-    val issue = when (state.settingsIssue) {
-        SettingsIssue.UNAVAILABLE -> R.string.headphone_settings_unavailable
-        SettingsIssue.REJECTED -> R.string.headphone_settings_rejected
-        SettingsIssue.FAILED -> R.string.headphone_settings_failed
-        SettingsIssue.LINK_UNVERIFIED -> R.string.link_unverified
-        SettingsIssue.PEER_UNVERIFIED -> R.string.peer_connect_unverified
-        SettingsIssue.POWER_UNVERIFIED -> R.string.power_unverified
-        null -> return
-    }
-    Text(
-        stringResource(issue),
-        color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    StudioLevelSlider(
+        level = level,
+        label = label,
+        enabled = enabled && confirmed?.automatic == false,
+        onChange = { level = it },
+        onFinished = {
+            if (enabled && confirmed != null && !confirmed.automatic && level != confirmed.level) {
+                onApply(confirmed, confirmed.copy(level = level))
+            }
+        },
+        displayedValue = readout
     )
-}
-
-@Composable
-internal fun EqualizerOverview(state: ProbeState, onOpen: () -> Unit) {
-    val confirmed = state.equalizer.takeIf { state.status == ControlStatus.READY }
-    StudioCard {
-        Text(stringResource(R.string.studio_eq_title), style = MaterialTheme.typography.titleLarge)
-        if (confirmed != null) {
-            Text(
-                stringResource(R.string.eq_settings_current_preset, presetName(confirmed.preset)),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            EqualizerPlot(confirmed, confirmed.bands)
-        }
-        TextButton(onClick = onOpen, enabled = state.status == ControlStatus.READY) {
-            Text(stringResource(R.string.studio_eq_open))
-        }
-    }
 }
 
 @Composable
@@ -128,37 +351,13 @@ internal fun AmbientControls(
     confirmed: AmbientSettings,
     enabled: Boolean,
     onApply: (AmbientSettings, AmbientSettings) -> Unit,
-    settingsIssue: SettingsIssue?
+    settingsIssue: SettingsIssue?,
+    showLevel: Boolean = true
 ) {
-    var level by remember(confirmed) { mutableStateOf(confirmed.level) }
-    // A refusal may leave the confirmed settings unchanged; restore the real reading on completion.
-    LaunchedEffect(enabled, settingsIssue) {
-        if (enabled) level = confirmed.level
-    }
-    if (!confirmed.automatic) {
-        val label = stringResource(R.string.ambient_settings_level)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, Modifier.weight(1f))
-            Text(
-                stringResource(R.string.studio_level_readout, level),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
-            )
-        }
-        StudioLevelSlider(
-            level = level,
-            label = label,
-            enabled = enabled,
-            onChange = { level = it },
-            onFinished = {
-                if (enabled && level != confirmed.level) {
-                    onApply(confirmed, confirmed.copy(level = level))
-                }
-            }
-        )
+    if (showLevel &&
+        !confirmed.automatic
+    ) {
+        AmbientLevelRow(confirmed, enabled, settingsIssue, onApply)
     }
     SettingSwitch(
         title = stringResource(R.string.ambient_settings_focus_voice),
@@ -190,173 +389,6 @@ internal fun AmbientControls(
             }
         }
     }
-}
-
-@Composable
-private fun EqualizerCard(
-    confirmed: EqualizerState?,
-    enabled: Boolean,
-    settingsIssue: SettingsIssue?,
-    onApplyPreset: (Int) -> Unit,
-    onApplyBands: (Int, List<Int>) -> Unit
-) {
-    StudioCard {
-        if (confirmed == null) {
-            Text(stringResource(R.string.headphone_settings_not_read))
-            return@StudioCard
-        }
-
-        val editablePresets = confirmed.supportedPresets.filter { it in 0xa0..0xa4 }.distinct()
-        val capabilitiesKnown = confirmed.frequencies.isNotEmpty() && confirmed.maxLevel > 0
-        val confirmedBands = confirmed.bands.takeIf {
-            capabilitiesKnown && it.size == confirmed.frequencies.size
-        }
-        val center = confirmed.maxLevel / 2
-        val startingBands = confirmedBands ?: List(confirmed.frequencies.size) { center }
-        val currentCustom = confirmed.preset.takeIf(editablePresets::contains)
-        var chosenCopyTarget by remember(confirmed.preset, editablePresets) {
-            mutableStateOf<Int?>(null)
-        }
-        val target = currentCustom ?: chosenCopyTarget
-        var choosing by remember { mutableStateOf(false) }
-        var choosingTarget by remember { mutableStateOf(false) }
-        var editing by remember { mutableStateOf(false) }
-        var preview by remember(confirmed, target) { mutableStateOf(startingBands) }
-        LaunchedEffect(enabled, settingsIssue) {
-            if (enabled) preview = startingBands
-        }
-
-        Text(
-            stringResource(R.string.eq_settings_current_preset, presetName(confirmed.preset)),
-            style = MaterialTheme.typography.titleMedium
-        )
-        TextButton(
-            onClick = { choosing = true },
-            enabled = enabled && confirmed.supportedPresets.isNotEmpty()
-        ) {
-            Text(stringResource(R.string.eq_settings_choose_preset))
-        }
-        if (choosing) {
-            PresetPicker(
-                title = R.string.eq_settings_choose_preset,
-                presets = confirmed.supportedPresets,
-                selectedPreset = confirmed.preset,
-                enabled = enabled,
-                onDismiss = { choosing = false },
-                onSelect = { preset ->
-                    choosing = false
-                    if (preset != confirmed.preset) {
-                        editing = false
-                        chosenCopyTarget = null
-                        onApplyPreset(preset)
-                    }
-                }
-            )
-        }
-        if (editing && target != null) {
-            EqualizerPlot(confirmed, preview)
-        } else if (confirmedBands != null) {
-            EqualizerPlot(confirmed, confirmedBands)
-        }
-        if (capabilitiesKnown && editablePresets.isNotEmpty()) {
-            TextButton(
-                onClick = {
-                    when {
-                        editing -> {
-                            editing = false
-                            chosenCopyTarget = null
-                        }
-
-                        currentCustom != null -> editing = true
-
-                        else -> choosingTarget = true
-                    }
-                },
-                enabled = enabled
-            ) {
-                val label = when {
-                    editing -> R.string.eq_settings_hide
-                    currentCustom != null -> R.string.studio_eq_edit_bands
-                    else -> R.string.studio_eq_choose_copy_slot
-                }
-                Text(stringResource(label))
-            }
-        }
-        if (choosingTarget) {
-            PresetPicker(
-                title = R.string.studio_eq_choose_copy_slot,
-                presets = editablePresets,
-                selectedPreset = chosenCopyTarget,
-                enabled = enabled,
-                onDismiss = { choosingTarget = false },
-                onSelect = { preset ->
-                    chosenCopyTarget = preset
-                    editing = true
-                    choosingTarget = false
-                }
-            )
-        }
-        if (editing && target != null && capabilitiesKnown) {
-            Text(
-                stringResource(R.string.studio_eq_auto_target, presetName(target)),
-                style = MaterialTheme.typography.bodySmall
-            )
-            if (confirmedBands == null) {
-                Text(
-                    stringResource(R.string.studio_eq_flat_preview),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-            confirmed.frequencies.forEachIndexed { index, hz ->
-                EqualizerBand(
-                    frequency = hz,
-                    signedLevel = preview[index] - center,
-                    min = -center,
-                    max = confirmed.maxLevel - center,
-                    enabled = enabled,
-                    onChange = { level ->
-                        preview = preview.toMutableList().apply { set(index, level + center) }
-                    },
-                    onFinished = {
-                        if (enabled && preview != startingBands) onApplyBands(target, preview)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PresetPicker(
-    title: Int,
-    presets: List<Int>,
-    selectedPreset: Int?,
-    enabled: Boolean,
-    onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(title)) },
-        text = {
-            LazyColumn(
-                Modifier.heightIn(max = 360.dp).selectableGroup()
-            ) {
-                items(presets.size) { index ->
-                    val preset = presets[index]
-                    ChoiceRow(
-                        text = presetName(preset),
-                        selected = selectedPreset == preset,
-                        enabled = enabled,
-                        onClick = { onSelect(preset) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
-        }
-    )
 }
 
 @Composable

@@ -35,7 +35,14 @@ internal fun LeAudioStatusCard(
     onOpenBluetooth: () -> Unit,
     onOpenGuide: (SonyGuide) -> Unit
 ) {
-    if (target == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        StudioStatusCard(R.string.le_audio_phone_title, R.string.studio_android_unsupported)
+        return
+    }
+    if (target == null) {
+        StudioStatusCard(R.string.le_audio_phone_title, R.string.no_device)
+        return
+    }
     val context = LocalContext.current.applicationContext
     var state by remember(target.address) { mutableStateOf<LeAudioObservation?>(null) }
     LifecycleResumeEffect(target.address, context) {
@@ -46,7 +53,11 @@ internal fun LeAudioStatusCard(
             state = null
         }
     }
-    val observed = state ?: return
+    val observed = state
+    if (observed == null) {
+        StudioStatusCard(R.string.le_audio_phone_title, R.string.studio_status_no_data)
+        return
+    }
     val label = when (observed.link) {
         LeAudioLink.CONNECTED -> R.string.le_audio_connected
         LeAudioLink.CONNECTING -> R.string.le_audio_connecting
@@ -54,10 +65,7 @@ internal fun LeAudioStatusCard(
         null -> null
     }
     StudioCard {
-        Text(
-            stringResource(R.string.le_audio_phone_title),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.le_audio_phone_title)
         when (observed.supported) {
             true -> Text(stringResource(R.string.le_audio_phone_supported))
             false -> Text(stringResource(R.string.le_audio_phone_unsupported))

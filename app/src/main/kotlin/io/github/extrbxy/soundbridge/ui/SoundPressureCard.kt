@@ -66,11 +66,7 @@ internal fun SoundPressureCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                stringResource(R.string.pressure_title),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleLarge
-            )
+            StudioHeading(R.string.pressure_title, Modifier.weight(1f))
             Text(
                 if (pressure is SoundPressure.Level) {
                     stringResource(R.string.pressure_level, pressure.decibels)

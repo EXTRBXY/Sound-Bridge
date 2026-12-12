@@ -332,7 +332,7 @@ private fun EditableSectionCard(
     val dragLabel = stringResource(R.string.studio_layout_reorder, name)
     Surface(
         modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (lifted) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
@@ -346,9 +346,15 @@ private fun EditableSectionCard(
             ).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.Top
         ) {
+            Icon(
+                painterResource(tile.icon),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp).align(Alignment.CenterVertically),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 name,
-                Modifier.weight(1f).align(Alignment.CenterVertically),
+                Modifier.weight(1f).align(Alignment.CenterVertically).padding(start = 9.dp),
                 style = MaterialTheme.typography.titleMedium
             )
             val symbol = if (pinned) R.drawable.ic_studio_plus else R.drawable.ic_studio_minus

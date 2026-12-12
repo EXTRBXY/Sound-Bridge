@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -15,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.extrbxy.soundbridge.R
@@ -53,12 +56,12 @@ internal fun MediaAndConnectionCards(
     val showVolume = controls == MediaCardContent.VOLUME && volume != null
     if (showPlayback || showVolume) {
         StudioCard {
-            Text(
-                stringResource(
-                    if (showPlayback) R.string.media_controls else R.string.studio_layout_volume
-                ),
-                style = MaterialTheme.typography.titleLarge
-            )
+            val heading = if (showPlayback) {
+                R.string.media_controls
+            } else {
+                R.string.studio_layout_volume
+            }
+            StudioHeading(heading)
             if (showPlayback) {
                 val playing = media.playing
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -93,10 +96,11 @@ internal fun MediaAndConnectionCards(
     }
     if (linkTitle != null) {
         StudioCard {
-            Text(stringResource(linkTitle), style = MaterialTheme.typography.titleLarge)
+            StudioHeading(linkTitle)
             if (controls == MediaCardContent.MULTIPOINT && multipoint != null) {
                 val label = if (multipoint) R.string.multipoint_on else R.string.multipoint_off
                 Text(stringResource(label))
+                Text(stringResource(R.string.studio_multipoint_hint))
                 val change = LinkChange.Multipoint(!multipoint)
                 if (change.canWrite(state.headphoneStatus)) {
                     TextButton(onClick = { confirm = change }, enabled = enabled) {
@@ -116,20 +120,32 @@ internal fun MediaAndConnectionCards(
                     ConnectionPriority.LOW_LATENCY -> R.string.priority_latency
                 }
                 Text(stringResource(R.string.connection_priority, stringResource(value)))
-                val alternative = if (priority == ConnectionPriority.SOUND_QUALITY) {
-                    ConnectionPriority.STABILITY
-                } else {
-                    ConnectionPriority.SOUND_QUALITY
+                if (priority == ConnectionPriority.LOW_LATENCY) {
+                    Text(stringResource(R.string.studio_priority_low_latency_note))
                 }
-                val change = LinkChange.Priority(alternative)
-                if (change.canWrite(state.headphoneStatus)) {
-                    TextButton(onClick = { confirm = change }, enabled = enabled) {
-                        val action = if (alternative == ConnectionPriority.STABILITY) {
-                            R.string.priority_switch_stability
-                        } else {
-                            R.string.priority_switch_quality
-                        }
-                        Text(stringResource(action))
+                val choices = listOf(ConnectionPriority.SOUND_QUALITY, ConnectionPriority.STABILITY)
+                for (choice in choices) {
+                    val change = LinkChange.Priority(choice)
+                    val action = if (choice == ConnectionPriority.SOUND_QUALITY) {
+                        R.string.priority_switch_quality
+                    } else {
+                        R.string.priority_switch_stability
+                    }
+                    val current = choice == priority
+                    TextButton(
+                        onClick = { confirm = change },
+                        enabled = enabled && !current && change.canWrite(state.headphoneStatus)
+                    ) {
+                        Text(
+                            if (current) {
+                                stringResource(
+                                    R.string.studio_current_choice,
+                                    stringResource(value)
+                                )
+                            } else {
+                                stringResource(action)
+                            }
+                        )
                     }
                 }
             }
@@ -192,7 +208,15 @@ internal fun MediaAndConnectionCards(
 
 @Composable
 private fun MediaButton(label: Int, enabled: Boolean, action: () -> Unit) {
-    TextButton(onClick = action, enabled = enabled) { Text(stringResource(label)) }
+    val icon = when (label) {
+        R.string.media_previous -> R.drawable.ic_panel_media_previous
+        R.string.media_next -> R.drawable.ic_panel_media_next
+        R.string.media_pause -> R.drawable.ic_panel_media_pause
+        else -> R.drawable.ic_panel_media_play
+    }
+    IconButton(onClick = action, enabled = enabled) {
+        Icon(painterResource(icon), contentDescription = stringResource(label))
+    }
 }
 
 @Composable

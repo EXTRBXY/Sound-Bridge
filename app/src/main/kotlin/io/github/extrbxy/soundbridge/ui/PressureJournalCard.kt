@@ -16,14 +16,11 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun PressureJournalCard(journal: PressureJournalStore) {
+internal fun PressureJournalCard(journal: PressureJournalStore, meterPinned: Boolean) {
     var confirmClear by remember { mutableStateOf(false) }
     val dateFormat = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
     StudioCard {
-        Text(
-            stringResource(R.string.pressure_history_title),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.pressure_history_title)
         Text(
             stringResource(R.string.pressure_history_explanation),
             style = MaterialTheme.typography.bodySmall,
@@ -35,6 +32,7 @@ internal fun PressureJournalCard(journal: PressureJournalStore) {
             true,
             journal::configureRecording
         )
+        if (!meterPinned) Text(stringResource(R.string.studio_pressure_pin_hint))
         if (journal.entries.isEmpty()) {
             Text(stringResource(R.string.pressure_history_empty))
         } else {

@@ -12,10 +12,7 @@ import io.github.extrbxy.soundbridge.device.AmbientMode
 @Composable
 internal fun AdaptiveMotionCard(runtime: MotionRuntime, onEnabled: (Boolean) -> Unit) {
     StudioCard {
-        Text(
-            stringResource(R.string.adaptive_motion),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.adaptive_motion)
         Text(stringResource(R.string.adaptive_motion_privacy))
         SettingSwitch(
             R.string.adaptive_motion_enabled,
@@ -32,12 +29,19 @@ internal fun AdaptiveMotionCard(runtime: MotionRuntime, onEnabled: (Boolean) -> 
 
             runtime.failed -> Text(stringResource(R.string.adaptive_motion_failed))
 
-            runtime.enabled -> Text(
-                stringResource(
-                    R.string.adaptive_motion_current,
-                    stringResource(runtime.current?.label() ?: R.string.adaptive_motion_waiting)
+            runtime.enabled -> {
+                val current = runtime.current
+                Text(
+                    if (current == null) {
+                        stringResource(R.string.adaptive_motion_waiting)
+                    } else {
+                        stringResource(
+                            R.string.adaptive_motion_current,
+                            stringResource(current.label())
+                        )
+                    }
                 )
-            )
+            }
         }
         if (runtime.available) {
             for (scene in MotionScene.entries.reversed()) {

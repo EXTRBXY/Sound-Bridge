@@ -1,6 +1,5 @@
 package io.github.extrbxy.soundbridge.ui
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,10 +19,7 @@ internal fun MaintenanceCard(
     onOpenGuide: (SonyGuide) -> Unit
 ) {
     StudioCard {
-        Text(
-            stringResource(R.string.maintenance_title),
-            style = MaterialTheme.typography.titleLarge
-        )
+        StudioHeading(R.string.maintenance_title)
         Text(stringResource(R.string.maintenance_firmware))
         TextButton(onClick = onOpenSony, enabled = sonyAvailable) {
             Text(stringResource(R.string.open_sony))
