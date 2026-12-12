@@ -2,6 +2,8 @@ package io.github.extrbxy.soundbridge.device
 
 import java.io.Closeable
 import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 enum class AmbientMode {
     NOISE_CANCELLING,
@@ -35,6 +37,12 @@ interface DeviceSession : Closeable {
     val soundPressureIntervalMillis: Long get() = 3_000
 
     suspend fun readSoundPressure(): SoundPressure = SoundPressure.Unavailable.UNSUPPORTED
+
+    val statusUpdates: Flow<HeadphoneStatus> get() = emptyFlow()
+
+    suspend fun readStatus(query: StatusQuery) = Unit
+
+    suspend fun setDsee(auto: Boolean): Boolean? = null
 
     suspend fun readEqualizer(): EqualizerState? = null
 

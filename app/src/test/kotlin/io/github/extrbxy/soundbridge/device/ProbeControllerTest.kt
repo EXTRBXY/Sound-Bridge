@@ -3,8 +3,11 @@ package io.github.extrbxy.soundbridge.device
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -222,6 +225,73 @@ class ProbeControllerTest {
         assertNull(controller.state.value.soundPressure)
     }
 
+    @Test
+    fun `status queries only run in the full app and confirmed values clear on disconnect`() =
+        runTest {
+            val session = FakeSession()
+            val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+            controller.setSurfaceVisible(tile, true)
+            runCurrent()
+            assertTrue(session.statusQueries.isEmpty())
+            controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+            runCurrent()
+            assertEquals(StatusQuery.entries, session.statusQueries)
+            session.statusUpdates.value = HeadphoneStatus(battery = HeadphoneBattery(68, false))
+            runCurrent()
+            assertEquals(68, controller.state.value.headphoneStatus.battery?.percent)
+            controller.disconnect()
+            runCurrent()
+            assertEquals(HeadphoneStatus(), controller.state.value.headphoneStatus)
+        }
+
+    @Test
+    fun `missing status ACK reconnects once and preserves a never sent mode tap`() = runTest {
+        val first = FakeSession().apply { timedOutQuery = StatusQuery.BATTERY }
+        val second = FakeSession()
+        val opened = listOf(first, second).iterator()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { opened.next() }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        controller.changeMode(AmbientMode.OFF)
+        advanceTimeBy(101)
+        runCurrent()
+
+        assertTrue(first.closed)
+        assertTrue(first.targets.isEmpty())
+        assertEquals(listOf(AmbientMode.OFF), second.targets)
+        second.result.complete(AmbientMode.OFF)
+        runCurrent()
+        assertEquals(AmbientMode.OFF, controller.state.value.mode)
+        assertEquals(StatusQuery.entries - StatusQuery.BATTERY, second.statusQueries)
+    }
+
+    @Test
+    fun `missing meter ACK does not keep reconnecting or lose a mode tap`() = runTest {
+        val first = FakeSession().apply { pressureTimeout = true }
+        val second = FakeSession()
+        val opened = listOf(first, second).iterator()
+        val controller = ProbeController(backgroundScope, selection, {}, { null }) { opened.next() }
+        controller.setSurfaceVisible(screen, true)
+        controller.setSoundPressureVisible(screen, true)
+        runCurrent()
+        controller.requestSoundPressure(screen)
+        runCurrent()
+        controller.changeMode(AmbientMode.OFF)
+        advanceTimeBy(101)
+        runCurrent()
+
+        assertTrue(first.closed)
+        assertEquals(listOf(AmbientMode.OFF), second.targets)
+        second.result.complete(AmbientMode.OFF)
+        runCurrent()
+        controller.setSoundPressureVisible(screen, false)
+        controller.setSoundPressureVisible(screen, true)
+        controller.requestSoundPressure(screen)
+        runCurrent()
+        assertEquals(SoundPressure.Unavailable.NO_READING, controller.state.value.soundPressure)
+        assertEquals(0, second.pressureReads)
+    }
+
     private class FakeSession(override var ambientSettings: AmbientSettings? = null) :
         DeviceSession {
         val targets = mutableListOf<AmbientMode>()
@@ -230,6 +300,16 @@ class ProbeControllerTest {
         val ambientResult = CompletableDeferred<AmbientSettings>()
         val pressure = CompletableDeferred<SoundPressure>()
         var pressureReads = 0
+        var pressureTimeout = false
+        var timedOutQuery: StatusQuery? = null
+        override val statusUpdates = MutableStateFlow(HeadphoneStatus())
+        val statusQueries = mutableListOf<StatusQuery>()
+
+        override suspend fun readStatus(query: StatusQuery) {
+            statusQueries += query
+            if (query == timedOutQuery) withTimeout(100) { awaitCancellation() }
+        }
+
         val ambientWrites = mutableListOf<Pair<AmbientSettings, AmbientSettings>>()
         override suspend fun readEqualizer(): EqualizerState? = settings.await()
         var reads = 0
@@ -251,6 +331,7 @@ class ProbeControllerTest {
 
         override suspend fun readSoundPressure(): SoundPressure {
             pressureReads++
+            if (pressureTimeout) withTimeout(100) { awaitCancellation() }
             return pressure.await()
         }
 

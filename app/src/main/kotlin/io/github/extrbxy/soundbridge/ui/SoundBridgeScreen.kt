@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +78,7 @@ internal fun SoundBridgeScreen(
     onPressureVisible: (Boolean) -> Unit,
     onReadPressure: () -> Unit,
     onLoadSettings: () -> Unit,
+    onDsee: (Boolean) -> Unit,
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
@@ -147,6 +151,7 @@ internal fun SoundBridgeScreen(
                                 onDisconnect,
                                 showActions = true
                             )
+                            HeadphoneDetails(state, openingSony, onDsee)
                             TileCard(
                                 R.string.cycle_tile_title,
                                 R.string.cycle_tile_description,
@@ -236,6 +241,31 @@ private fun DeviceCard(
                     )
                 }
             }
+            Box(Modifier.widthIn(min = 45.dp), contentAlignment = Alignment.CenterEnd) {
+                val battery = state.headphoneStatus.battery?.takeIf { connected }
+                if (battery != null) {
+                    val label = if (battery.charging) {
+                        R.string.battery_charging
+                    } else {
+                        R.string.battery_percent
+                    }
+                    val descriptionLabel = if (battery.charging) {
+                        R.string.battery_charging_desc
+                    } else {
+                        R.string.battery_desc
+                    }
+                    val description = stringResource(descriptionLabel, battery.percent)
+                    Text(
+                        stringResource(label, battery.percent),
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = description
+                        },
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1
+                    )
+                }
+            }
             StudioBusyIndicator(
                 busy = connecting || state.pending,
                 description = if (connected && state.pending) {
@@ -263,6 +293,47 @@ private fun DeviceCard(
                 Text(stringResource(action))
             }
         }
+    }
+}
+
+@Composable
+private fun HeadphoneDetails(state: ProbeState, openingSony: Boolean, onDsee: (Boolean) -> Unit) {
+    val ready = state.status == ControlStatus.READY
+    val details = state.headphoneStatus
+    StudioCard {
+        Text(
+            stringResource(R.string.headphone_details),
+            style = MaterialTheme.typography.titleLarge
+        )
+        Text(stringResource(R.string.headphone_codec, details.codec?.label ?: "—"))
+        Text(stringResource(R.string.headphone_firmware, details.firmware ?: "—"))
+        val auto = details.dseeAuto
+        val dseeName = stringResource(R.string.headphone_dsee)
+        if (ready && auto != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(dseeName)
+                    Text(
+                        stringResource(if (auto) R.string.dsee_auto else R.string.dsee_off),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = auto,
+                    onCheckedChange = onDsee,
+                    enabled = !state.pending && !openingSony,
+                    modifier = Modifier.semantics {
+                        contentDescription = dseeName
+                    }
+                )
+            }
+        }
+        if (state.settingsIssue != null) SettingsFeedback(state)
     }
 }
 

@@ -44,7 +44,8 @@ data class ProbeState(
     val equalizer: EqualizerState? = null,
     val settingsPending: Boolean = false,
     val settingsIssue: SettingsIssue? = null,
-    val soundPressure: SoundPressure? = null
+    val soundPressure: SoundPressure? = null,
+    val headphoneStatus: HeadphoneStatus = HeadphoneStatus()
 )
 
 /** Called on the scope's dispatcher by both Android entry points. */
@@ -59,6 +60,9 @@ class ProbeController(
     val state = _state.asStateFlow()
 
     private val visibleSurfaces = mutableSetOf<Any>()
+    private val statusSurfaces = mutableSetOf<Any>()
+    private val unavailableStatus = mutableMapOf<String, MutableSet<StatusQuery>>()
+    private val unavailablePressure = mutableSetOf<String>()
     private var active: Connection? = null
     private var pressureSurface: Any? = null
     private var pressureGeneration = 0L
@@ -70,7 +74,9 @@ class ProbeController(
         connect()
     }
 
-    fun setSurfaceVisible(surface: Any, visible: Boolean) {
+    fun setSurfaceVisible(surface: Any, visible: Boolean, showHeadphoneStatus: Boolean = false) {
+        if (visible && showHeadphoneStatus) statusSurfaces.add(surface)
+        if (!visible) statusSurfaces.remove(surface)
         val changed = if (visible) {
             visibleSurfaces.add(surface)
         } else {
@@ -78,13 +84,20 @@ class ProbeController(
         }
         if (!visible && pressureSurface === surface) setSoundPressureVisible(surface, false)
         if (changed) updateVisibility(visible)
+        if (visible && showHeadphoneStatus) active?.statusRequests?.trySend(Unit)
     }
 
     fun setSoundPressureVisible(surface: Any, visible: Boolean) {
         if (visible && pressureSurface !== surface) {
             pressureSurface = surface
             pressureGeneration++
-            _state.value = state.value.copy(soundPressure = null)
+            _state.value = state.value.copy(
+                soundPressure = if (state.value.selection.target?.address in unavailablePressure) {
+                    SoundPressure.Unavailable.NO_READING
+                } else {
+                    null
+                }
+            )
         } else if (!visible && pressureSurface === surface) {
             pressureSurface = null
             pressureGeneration++
@@ -96,7 +109,8 @@ class ProbeController(
         val current = state.value
         if (surface === pressureSurface && surface in visibleSurfaces &&
             current.status == ControlStatus.READY && !current.pending &&
-            current.soundPressure != SoundPressure.Unavailable.UNSUPPORTED
+            current.soundPressure != SoundPressure.Unavailable.UNSUPPORTED &&
+            current.selection.target?.address !in unavailablePressure
         ) {
             active?.pressureRequests?.trySend(pressureGeneration)
         }
@@ -147,6 +161,11 @@ class ProbeController(
     }
 
     fun loadSettings() = enqueue(Command.LoadSettings)
+
+    fun setDsee(auto: Boolean) {
+        val known = state.value.headphoneStatus.dseeAuto ?: return
+        if (known != auto) enqueue(Command.Dsee(auto))
+    }
 
     fun setAmbientSettings(expected: AmbientSettings, desired: AmbientSettings) {
         val current = state.value
@@ -217,7 +236,8 @@ class ProbeController(
             mode = null,
             ambientSettings = null,
             equalizer = null,
-            soundPressure = null
+            soundPressure = null,
+            headphoneStatus = HeadphoneStatus()
         )
     }
 
@@ -236,6 +256,7 @@ class ProbeController(
         }
 
         val connection = Connection()
+        if (statusSurfaces.isNotEmpty()) connection.statusRequests.trySend(Unit)
         active = connection
         val connecting = ProbeState(selection, status = ControlStatus.CONNECTING)
         _state.value =
@@ -248,6 +269,8 @@ class ProbeController(
     }
 
     private suspend fun runSession(connection: Connection, target: DeviceTarget) {
+        var recover = false
+        var waiting: Command? = null
         try {
             open(target).use { session ->
                 coroutineScope {
@@ -263,6 +286,13 @@ class ProbeController(
                             }
                         }
                         throw IOException("Session monitor ended")
+                    }
+                    launch {
+                        session.statusUpdates.collect { status ->
+                            if (active === connection) {
+                                _state.value = state.value.copy(headphoneStatus = status)
+                            }
+                        }
                     }
                     val mode = session.synchronize()
                     if (active !== connection) return@coroutineScope
@@ -280,12 +310,28 @@ class ProbeController(
                                     else -> applySettings(connection, session, request)
                                 }
                             }
+                            connection.statusRequests.onReceive {
+                                readStatus(connection, session, target)
+                            }
                             connection.pressureRequests.onReceive { generation ->
-                                readSoundPressure(connection, session, generation)
+                                try {
+                                    readSoundPressure(connection, session, generation)
+                                } catch (_: TimeoutCancellationException) {
+                                    unavailablePressure.add(target.address)
+                                    throw TelemetryTimeout()
+                                }
                             }
                         }
                     }
                 }
+            }
+        } catch (_: TelemetryTimeout) {
+            if (active === connection) {
+                // A missing telemetry ACK leaves the sequence uncertain. A waiting command
+                // has not reached the wire; retry only that command on a fresh socket.
+                waiting = connection.requests.tryReceive().getOrNull()
+                recover = waiting != null || visibleSurfaces.isNotEmpty()
+                _state.value = ProbeState(state.value.selection)
             }
         } catch (_: TimeoutCancellationException) {
             fail(connection, ProbeIssue.TIMEOUT)
@@ -298,8 +344,30 @@ class ProbeController(
         } finally {
             connection.requests.cancel()
             connection.pressureRequests.cancel()
-            if (active === connection) active = null
+            connection.statusRequests.cancel()
+            if (active === connection) {
+                active = null
+                if (recover) startSession(waiting)
+            }
         }
+    }
+
+    private suspend fun readStatus(
+        connection: Connection,
+        session: DeviceSession,
+        target: DeviceTarget
+    ) {
+        if (active !== connection || statusSurfaces.isEmpty()) return
+        val blocked = unavailableStatus.getOrPut(target.address) { mutableSetOf() }
+        val query = connection.remainingStatus.firstOrNull { it !in blocked } ?: return
+        connection.remainingStatus.remove(query)
+        try {
+            session.readStatus(query)
+        } catch (_: TimeoutCancellationException) {
+            blocked.add(query)
+            throw TelemetryTimeout()
+        }
+        if (connection.remainingStatus.isNotEmpty()) connection.statusRequests.trySend(Unit)
     }
 
     private suspend fun readSoundPressure(
@@ -382,6 +450,15 @@ class ProbeController(
                 }
             }
 
+            is Command.Dsee -> {
+                val actual = session.setDsee(command.auto)
+                when (actual) {
+                    null -> SettingsIssue.UNAVAILABLE
+                    command.auto -> null
+                    else -> SettingsIssue.REJECTED
+                }
+            }
+
             is Command.Mode -> error("Mode handled separately")
         }
         if (active !== connection) return
@@ -427,7 +504,11 @@ class ProbeController(
         return previous.job
     }
 
+    private class TelemetryTimeout : IOException()
+
     private class Connection {
+        val statusRequests = Channel<Unit>(Channel.CONFLATED)
+        val remainingStatus = StatusQuery.entries.toMutableList()
         val requests = Channel<Command>(capacity = 1)
         val pressureRequests = Channel<Long>(Channel.CONFLATED)
         var lastPressureRequest: TimeMark? = null
@@ -438,6 +519,8 @@ class ProbeController(
         data class Mode(val target: AmbientMode?, val started: TimeMark) : Command
 
         data object LoadSettings : Command
+
+        data class Dsee(val auto: Boolean) : Command
 
         data class Ambient(val expected: AmbientSettings, val desired: AmbientSettings) : Command
 

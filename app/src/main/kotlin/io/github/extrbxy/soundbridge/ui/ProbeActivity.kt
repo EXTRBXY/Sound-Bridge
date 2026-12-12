@@ -102,6 +102,7 @@ class ProbeActivity : ComponentActivity() {
                 onPressureVisible = { controller.setSoundPressureVisible(this, it) },
                 onReadPressure = { controller.requestSoundPressure(this) },
                 onLoadSettings = controller::loadSettings,
+                onDsee = controller::setDsee,
                 onApplyAmbient = controller::setAmbientSettings,
                 onApplyPreset = controller::setEqualizerPreset,
                 onApplyBands = controller::setEqualizerBands,
@@ -132,7 +133,7 @@ class ProbeActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        controller.setSurfaceVisible(this, true)
+        controller.setSurfaceVisible(this, true, showHeadphoneStatus = true)
     }
 
     override fun onResume() {

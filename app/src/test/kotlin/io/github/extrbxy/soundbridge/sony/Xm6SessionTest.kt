@@ -1,7 +1,11 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.AudioCodec
+import io.github.extrbxy.soundbridge.device.HeadphoneBattery
+import io.github.extrbxy.soundbridge.device.HeadphoneStatus
 import io.github.extrbxy.soundbridge.device.SoundPressure
+import io.github.extrbxy.soundbridge.device.StatusQuery
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
@@ -149,7 +153,63 @@ class Xm6SessionTest {
         )
     }
 
-    private class ScriptedHeadset(private val supportsTable2: Boolean = false) : ByteTransport {
+    @Test
+    fun `status uses capability advertised battery layout and updates from headset events`() =
+        runTest {
+            val headset = ScriptedHeadset(supportsStatus = true)
+            val session = Xm6Session(headset)
+            backgroundScope.launch { session.monitor {} }
+            session.synchronize()
+            StatusQuery.entries.forEach { session.readStatus(it) }
+            val state = session.statusUpdates
+            assertEquals(
+                HeadphoneStatus(HeadphoneBattery(64, true), AudioCodec.LDAC, "3.1.5", false),
+                state.value
+            )
+            headset.notifyStatus(byteArrayOf(0x25, 8, 63, 0, 10))
+            headset.notifyStatus(byteArrayOf(0x15, 2, 0))
+            runCurrent()
+            assertEquals(HeadphoneBattery(63, false), state.value.battery)
+            assertEquals(null, state.value.codec)
+            headset.notifyStatus(byteArrayOf(0x25, 8, 101, 0, 10))
+            runCurrent()
+            assertEquals(HeadphoneBattery(63, false), state.value.battery)
+        }
+
+    @Test
+    fun `DSEE is changed only on supporting headsets and confirmed by readback`() = runTest {
+        val headset = ScriptedHeadset(supportsStatus = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.DSEE)
+
+        assertEquals(false, session.setDsee(true))
+        assertEquals(false, session.statusUpdates.value.dseeAuto)
+        headset.applyDsee = true
+        assertEquals(true, session.setDsee(true))
+        assertEquals(true, session.statusUpdates.value.dseeAuto)
+        assertEquals(2, headset.dseeWrites)
+    }
+
+    @Test
+    fun `unadvertised status features do not send commands`() = runTest {
+        val headset = ScriptedHeadset()
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.BATTERY)
+        session.readStatus(StatusQuery.CODEC)
+        session.readStatus(StatusQuery.DSEE)
+        assertEquals(null, session.setDsee(true))
+        assertEquals(HeadphoneStatus(), session.statusUpdates.value)
+        assertEquals(0, headset.dseeWrites)
+    }
+
+    private class ScriptedHeadset(
+        private val supportsTable2: Boolean = false,
+        private val supportsStatus: Boolean = false
+    ) : ByteTransport {
         private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
         private var replySequence = 0
         var sentSet: ByteArray? = null
@@ -159,6 +219,9 @@ class Xm6SessionTest {
         var ignoreEqualizerCapability = false
         var applyEqualizer = false
         var equalizerReads = 0
+        var applyDsee = false
+        var dseeWrites = 0
+        private var dsee: Byte = 0
         var pressureLevel = 73
         var ignorePressureReply = false
         val table2Requests = mutableListOf<List<Int>>()
@@ -199,11 +262,33 @@ class Xm6SessionTest {
                 )
 
                 0x04 -> {
-                    val model = "WH-1000XM6".encodeToByteArray()
-                    reply(byteArrayOf(0x05, 0x01, model.size.toByte()) + model)
+                    val inquiry = frame.payload[1]
+                    val value = (if (inquiry == 1.toByte()) "WH-1000XM6" else "3.1.5")
+                        .encodeToByteArray()
+                    reply(byteArrayOf(0x05, inquiry, value.size.toByte()) + value)
                 }
 
-                0x06 -> reply(byteArrayOf(0x07, 0, 1, 0x6d, 0))
+                0x06 -> reply(
+                    if (supportsStatus) {
+                        byteArrayOf(0x07, 0, 4, 0x6d, 0, 0x28, 0, 0x12, 0, 0xe2.toByte(), 0)
+                    } else {
+                        byteArrayOf(0x07, 0, 1, 0x6d, 0)
+                    }
+                )
+
+                0x22 -> {
+                    assertArrayEquals(byteArrayOf(0x22, 8), frame.payload)
+                    reply(byteArrayOf(0x23, 8, 64, 1, 10))
+                }
+
+                0x12 -> reply(byteArrayOf(0x13, 2, 0x10))
+
+                0xe6 -> reply(byteArrayOf(0xe7.toByte(), 1, dsee))
+
+                0xe8 -> {
+                    dseeWrites++
+                    if (applyDsee) dsee = frame.payload[2]
+                }
 
                 NC_ASM_GET -> {
                     modeReads++
@@ -241,6 +326,8 @@ class Xm6SessionTest {
             val status: Byte = if (settled) 1 else 0
             reply(byteArrayOf(NC_ASM_NOTIFY.toByte(), 0x19, status, enabled, 0, 1, 12, 1, 2))
         }
+
+        suspend fun notifyStatus(payload: ByteArray) = reply(payload)
 
         private suspend fun reply(payload: ByteArray, table: Int = 0x0c) {
             incoming.send(MdrFrame(table, replySequence, payload).encode())

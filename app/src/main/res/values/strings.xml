@@ -112,4 +112,14 @@
     <string name="pressure_in_call">Playback level is unavailable during a call.</string>
     <string name="pressure_not_worn">Put on the headphones to see the level.</string>
     <string name="pressure_unsupported">These headphones do not report the level.</string>
+    <string name="headphone_details">Headphone settings</string>
+    <string name="headphone_codec">Bluetooth codec: %1$s</string>
+    <string name="headphone_firmware">Headphone firmware: %1$s</string>
+    <string name="headphone_dsee">DSEE Extreme</string>
+    <string name="dsee_auto">Auto</string>
+    <string name="dsee_off">Off</string>
+    <string name="battery_percent">%1$d%%</string>
+    <string name="battery_charging">%1$d%% · ⚡</string>
+    <string name="battery_desc">Headphone battery: %1$d%%</string>
+    <string name="battery_charging_desc">Headphone battery: %1$d%%, charging</string>
 </resources>

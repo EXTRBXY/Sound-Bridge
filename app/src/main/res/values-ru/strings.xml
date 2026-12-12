@@ -112,4 +112,14 @@
     <string name="pressure_in_call">Во время звонка уровень недоступен.</string>
     <string name="pressure_not_worn">Надень наушники, чтобы увидеть уровень.</string>
     <string name="pressure_unsupported">Наушники не сообщили о поддержке замера.</string>
+    <string name="headphone_details">Настройки наушников</string>
+    <string name="headphone_codec">Кодек Bluetooth: %1$s</string>
+    <string name="headphone_firmware">Прошивка наушников: %1$s</string>
+    <string name="headphone_dsee">DSEE Extreme</string>
+    <string name="dsee_auto">Авто</string>
+    <string name="dsee_off">Выкл.</string>
+    <string name="battery_percent">%1$d%%</string>
+    <string name="battery_charging">%1$d%% · ⚡</string>
+    <string name="battery_desc">Заряд наушников: %1$d%%</string>
+    <string name="battery_charging_desc">Заряд наушников: %1$d%%, идёт зарядка</string>
 </resources>

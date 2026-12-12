@@ -4,7 +4,9 @@ import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.DeviceSession
 import io.github.extrbxy.soundbridge.device.EqualizerState
+import io.github.extrbxy.soundbridge.device.HeadphoneStatus
 import io.github.extrbxy.soundbridge.device.SoundPressure
+import io.github.extrbxy.soundbridge.device.StatusQuery
 import io.github.extrbxy.soundbridge.device.UnsupportedDeviceException
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import java.io.EOFException
@@ -12,6 +14,8 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -25,6 +29,9 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
     private var pending: Exchange? = null
     private var current: NcAsm? = null
     private var initialized = false
+    private val status = MutableStateFlow(HeadphoneStatus())
+    override val statusUpdates = status.asStateFlow()
+    private var features = emptySet<Int>()
     private var supportsTable2 = false
     private var pressureProfileChecked = false
     private var pressureInquiry: Int? = null
@@ -66,7 +73,8 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         if (capabilities.size < 3 || capabilities.size != 3 + 2 * capabilities[2].unsigned()) {
             throw UnsupportedDeviceException()
         }
-        if ((3 until capabilities.size step 2).none { capabilities[it].unsigned() == 0x6d }) {
+        features = (3 until capabilities.size step 2).map { capabilities[it].unsigned() }.toSet()
+        if (0x6d !in features) {
             throw UnsupportedDeviceException()
         }
 
@@ -128,6 +136,71 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         ) ?: return SoundPressure.Unavailable.NO_READING
         return Xm6SoundPressure.level(response, inquiry)
     }
+
+    override suspend fun readStatus(query: StatusQuery) {
+        check(initialized)
+        when (query) {
+            StatusQuery.BATTERY -> {
+                val inquiry = when {
+                    Xm6Status.BATTERY_FEATURE in features -> Xm6Status.BATTERY
+                    Xm6Status.BATTERY_THRESHOLD_FEATURE in features -> Xm6Status.BATTERY_THRESHOLD
+                    else -> return
+                }
+                readStatusParam(Xm6Status.GET_POWER, inquiry, Xm6Status.RET_POWER)
+            }
+
+            StatusQuery.CODEC -> {
+                if (Xm6Status.CODEC_FEATURE !in features) return
+                readStatusParam(Xm6Status.GET_COMMON, Xm6Status.CODEC, Xm6Status.RET_COMMON)
+            }
+
+            StatusQuery.FIRMWARE -> {
+                readStatusParam(Xm6Status.GET_DEVICE, Xm6Status.FIRMWARE, Xm6Status.RET_DEVICE)
+            }
+
+            StatusQuery.DSEE -> {
+                if (Xm6Status.DSEE_FEATURE !in features) return
+                readStatusParam(Xm6Status.GET_AUDIO, Xm6Status.UPSCALING, Xm6Status.RET_AUDIO)
+            }
+        }
+    }
+
+    override suspend fun setDsee(auto: Boolean): Boolean? {
+        check(initialized)
+        if (Xm6Status.DSEE_FEATURE !in features) return null
+        // Recovery can forward a never-sent user command onto a fresh session.
+        val before = status.value.dseeAuto ?: readStatusParam(
+            Xm6Status.GET_AUDIO,
+            Xm6Status.UPSCALING,
+            Xm6Status.RET_AUDIO
+        )?.let { Xm6Status.update(HeadphoneStatus(), it, features).dseeAuto } ?: return null
+        if (before == auto) return before
+        exchange(
+            byteArrayOf(
+                Xm6Status.SET_AUDIO.toByte(),
+                Xm6Status.UPSCALING.toByte(),
+                if (auto) 1 else 0
+            ),
+            responseCommand = null
+        )
+        var actual: Boolean? = null
+        repeat(3) { attempt ->
+            if (attempt != 0) delay(150)
+            val reply =
+                readStatusParam(Xm6Status.GET_AUDIO, Xm6Status.UPSCALING, Xm6Status.RET_AUDIO)
+            actual = reply?.let { Xm6Status.update(HeadphoneStatus(), it, features).dseeAuto }
+            if (actual == auto) return actual
+        }
+        if (actual == null) status.value = status.value.copy(dseeAuto = null)
+        return actual
+    }
+
+    private suspend fun readStatusParam(command: Int, inquiry: Int, response: Int): ByteArray? =
+        exchange(
+            byteArrayOf(command.toByte(), inquiry.toByte()),
+            response,
+            optionalReply = true
+        )
 
     override suspend fun readEqualizer(): EqualizerState? {
         check(initialized)
@@ -198,6 +271,17 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         lastReceiveSequence = frame.sequence
         val command = frame.payload.firstOrNull()?.unsigned()
         if (command == null) return
+        if (!repeated && frame.type == TABLE_1 && initialized &&
+            (
+                command in statusNotifications ||
+                    (
+                        exchange?.table == TABLE_1 && command == exchange.responseCommand &&
+                            frame.payload.getOrNull(1)?.unsigned() == exchange.inquiry
+                        )
+                )
+        ) {
+            status.value = Xm6Status.update(status.value, frame.payload, features)
+        }
         if (frame.type == TABLE_1 && command == NC_ASM_NOTIFY) {
             val reading = NcAsm.parse(frame.payload)
             if (reading?.settled != false) {
@@ -258,5 +342,10 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         private const val ACK = 0x01
         private const val TABLE_1 = 0x0c
         private const val TABLE_2 = 0x0e
+        private val statusNotifications = setOf(
+            Xm6Status.NOTIFY_POWER,
+            Xm6Status.NOTIFY_COMMON,
+            Xm6Status.NOTIFY_AUDIO
+        )
     }
 }
