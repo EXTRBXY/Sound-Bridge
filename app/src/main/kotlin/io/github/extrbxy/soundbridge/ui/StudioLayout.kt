@@ -45,40 +45,62 @@ internal enum class StudioTile(
 
 /** UI preferences only: positions don't control Bluetooth or change headphone state. */
 @ConsistentCopyVisibility
-internal data class StudioLayout private constructor(val visible: List<StudioTile>) {
-    val hidden: List<StudioTile> get() = StudioTile.entries.filterNot(visible::contains)
+internal data class StudioLayout private constructor(
+    val visible: List<StudioTile>,
+    val hidden: List<StudioTile>
+) {
+    fun groupOf(tile: StudioTile): List<StudioTile> = if (tile in visible) visible else hidden
 
     fun move(tile: StudioTile, offset: Int): StudioLayout {
         if (offset != -1 && offset != 1) return this
-        val from = visible.indexOf(tile)
-        val to = from + offset
-        if (from < 0 || to !in visible.indices) return this
-        val reordered = visible.toMutableList()
-        reordered.add(to, reordered.removeAt(from))
-        return StudioLayout(reordered)
+        val group = groupOf(tile)
+        return group.getOrNull(group.indexOf(tile) + offset)?.let { moveTo(tile, it) } ?: this
     }
 
-    fun hide(tile: StudioTile): StudioLayout =
-        if (tile in visible) StudioLayout(visible - tile) else this
+    fun moveTo(tile: StudioTile, target: StudioTile): StudioLayout {
+        val group = groupOf(tile)
+        val from = group.indexOf(tile)
+        val to = group.indexOf(target)
+        if (from < 0 || to < 0 || from == to) return this
+        val reordered = group.toMutableList()
+        reordered.add(to, reordered.removeAt(from))
+        return if (tile in visible) copy(visible = reordered) else copy(hidden = reordered)
+    }
+
+    fun hide(tile: StudioTile): StudioLayout = if (tile in
+        visible
+    ) {
+        copy(visible = visible - tile, hidden = listOf(tile) + hidden)
+    } else {
+        this
+    }
 
     fun show(tile: StudioTile): StudioLayout =
-        if (tile in hidden) StudioLayout(visible + tile) else this
+        if (tile in hidden) copy(visible = visible + tile, hidden = hidden - tile) else this
 
     fun encode(): String =
         visible.joinToString(",") { it.stableId } + "|" + hidden.joinToString(",") { it.stableId }
 
     companion object {
-        val DEFAULT = StudioLayout(StudioTile.entries.filter(StudioTile::onHomeByDefault))
+        val DEFAULT = StudioLayout(
+            StudioTile.entries.filter(StudioTile::onHomeByDefault),
+            StudioTile.entries.filterNot(StudioTile::onHomeByDefault)
+        )
 
         fun decode(encoded: String?): StudioLayout {
             val parts = encoded?.split('|') ?: return DEFAULT
             if (parts.size != 2) return DEFAULT
             val lookup = StudioTile.entries.associateBy(StudioTile::stableId)
             val shown = parts[0].split(',').mapNotNull(lookup::get).distinct()
-            val hidden = parts[1].split(',').mapNotNull(lookup::get).toSet()
+            val hidden = parts[1].split(
+                ','
+            ).mapNotNull(lookup::get).distinct().filterNot(shown::contains)
             // Added tiles get their default placement; old or unknown IDs don't break a layout.
-            val newlyAdded = DEFAULT.visible.filterNot { it in shown || it in hidden }
-            return StudioLayout(shown + newlyAdded)
+            val newlyAdded = StudioTile.entries.filterNot { it in shown || it in hidden }
+            return StudioLayout(
+                shown + newlyAdded.filter(StudioTile::onHomeByDefault),
+                hidden + newlyAdded.filterNot(StudioTile::onHomeByDefault)
+            )
         }
     }
 }
@@ -91,4 +113,13 @@ internal val StudioTile.needsExtendedStatus: Boolean get() = when (this) {
     StudioTile.PAIRING, StudioTile.POWER_OFF -> true
 
     else -> false
+}
+
+internal data class DragRow(val index: Int, val center: Float)
+
+// The floating card must cross a neighbor's center before that neighbor moves.
+internal fun dragTarget(from: Int, center: Float, rows: List<DragRow>): Int {
+    val above = rows.firstOrNull { it.index < from && center < it.center }
+    val below = rows.lastOrNull { it.index > from && center > it.center }
+    return above?.index ?: below?.index ?: from
 }

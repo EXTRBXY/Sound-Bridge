@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -66,7 +68,7 @@ import io.github.extrbxy.soundbridge.device.ProbeState
 import io.github.extrbxy.soundbridge.device.SafeListeningChange
 import io.github.extrbxy.soundbridge.device.VolumeChannel
 
-private enum class StudioPage { HOME, EQUALIZER, SETTINGS, LAYOUT }
+private enum class StudioPage { HOME, EQUALIZER }
 
 @Composable
 internal fun SoundBridgeScreen(
@@ -113,27 +115,25 @@ internal fun SoundBridgeScreen(
     versionSection: @Composable (showDetails: Boolean, showPrompt: Boolean) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
-    var equalizerOrigin by rememberSaveable { mutableStateOf(StudioPage.HOME) }
-    var layoutOrigin by rememberSaveable { mutableStateOf(StudioPage.SETTINGS) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var additionalExpanded by rememberSaveable { mutableStateOf(false) }
     val screenScroll = rememberScrollState()
-    val backPage = when (page) {
-        StudioPage.LAYOUT -> layoutOrigin
-        StudioPage.EQUALIZER -> equalizerOrigin
-        else -> StudioPage.HOME
+    val equalizerScroll = rememberScrollState()
+    LaunchedEffect(page) { if (page == StudioPage.EQUALIZER) equalizerScroll.scrollTo(0) }
+    BackHandler(enabled = page != StudioPage.HOME || editing) {
+        if (editing) editing = false else page = StudioPage.HOME
     }
-    LaunchedEffect(page) { screenScroll.scrollTo(0) }
-    BackHandler(enabled = page != StudioPage.HOME) { page = backPage }
-    val displayedSections = when (page) {
-        StudioPage.HOME -> studioLayout.visible
-        StudioPage.SETTINGS -> studioLayout.hidden
-        else -> emptyList()
+    val displayedSections = if (page == StudioPage.HOME && !editing) {
+        studioLayout.visible + if (additionalExpanded) studioLayout.hidden else emptyList()
+    } else {
+        emptyList()
     }
     val controlsVisible = displayedSections.any { it.needsExtendedStatus }
     LifecycleResumeEffect(controlsVisible) {
         if (controlsVisible) onControlsVisible(true)
         onPauseOrDispose { if (controlsVisible) onControlsVisible(false) }
     }
-    val card: @Composable (StudioTile, StudioPage) -> Unit = { tile, origin ->
+    val card: @Composable (StudioTile, Boolean) -> Unit = { tile, pinned ->
         when (tile) {
             StudioTile.CONNECTION -> DeviceCard(
                 state,
@@ -147,13 +147,12 @@ internal fun SoundBridgeScreen(
             StudioTile.AMBIENT -> ModeControls(state, openingSony, onMode, onApplyAmbient)
 
             StudioTile.EQUALIZER -> EqualizerOverview(state, onOpen = {
-                equalizerOrigin = origin
                 page = StudioPage.EQUALIZER
             })
 
             StudioTile.PRESSURE -> SoundPressureCard(
                 state,
-                { onPressureVisible(it, origin == StudioPage.HOME) },
+                { onPressureVisible(it, pinned) },
                 onReadPressure
             )
 
@@ -248,93 +247,105 @@ internal fun SoundBridgeScreen(
             contentWindowInsets = WindowInsets.safeDrawing
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-                Column(
-                    Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                        .verticalScroll(screenScroll).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (page != StudioPage.HOME) {
-                        TextButton(onClick = { page = backPage }) {
-                            val label = if (backPage == StudioPage.SETTINGS) {
-                                R.string.studio_layout_back_settings
+                Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+                    if (page == StudioPage.HOME) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (editing) R.string.studio_layout_edit else R.string.app_name
+                                ),
+                                modifier = Modifier.weight(1f),
+                                style = if (editing) {
+                                    MaterialTheme.typography.titleLarge
+                                } else {
+                                    MaterialTheme.typography.headlineMedium
+                                }
+                            )
+                            if (editing) {
+                                TextButton(onClick = { editing = false }) {
+                                    Text(stringResource(R.string.studio_layout_done))
+                                }
                             } else {
-                                R.string.back_to_home
-                            }
-                            Text(stringResource(label))
-                        }
-                    }
-                    when (page) {
-                        StudioPage.HOME -> {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    stringResource(R.string.app_name),
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.headlineMedium
-                                )
-                                IconButton(onClick = { page = StudioPage.SETTINGS }) {
+                                IconButton(onClick = { editing = true }) {
                                     Icon(
-                                        painterResource(R.drawable.ic_studio_settings),
+                                        painterResource(R.drawable.ic_studio_edit),
                                         contentDescription = stringResource(
-                                            R.string.studio_settings
+                                            R.string.studio_layout_edit
                                         )
                                     )
                                 }
                             }
-                            if (studioLayout.visible.isEmpty()) {
-                                StudioLayoutEntry {
-                                    layoutOrigin = StudioPage.HOME
-                                    page = StudioPage.LAYOUT
-                                }
-                            }
-                            SettingsFeedback(state)
-                            for (tile in displayedSections) {
-                                key(tile) {
-                                    val disconnected = state.status != ControlStatus.READY
-                                    if (tile.needsExtendedStatus && disconnected &&
-                                        tile != StudioTile.DETAILS
+                        }
+                    }
+                    if (editing && page == StudioPage.HOME) {
+                        StudioLayoutEditor(studioLayout, onLayout, Modifier.weight(1f))
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .verticalScroll(
+                                    if (page ==
+                                        StudioPage.HOME
                                     ) {
-                                        StudioCard {
-                                            Text(
-                                                stringResource(tile.title),
-                                                style = MaterialTheme.typography.titleLarge
-                                            )
-                                            Text(
-                                                stringResource(
-                                                    R.string.studio_layout_connect_to_use
-                                                )
-                                            )
-                                        }
+                                        screenScroll
                                     } else {
-                                        card(tile, StudioPage.HOME)
+                                        equalizerScroll
+                                    }
+                                )
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (page == StudioPage.EQUALIZER) {
+                                TextButton(onClick = { page = StudioPage.HOME }) {
+                                    Text(stringResource(R.string.back_to_home))
+                                }
+                                EqualizerSettings(
+                                    state,
+                                    onLoadSettings,
+                                    onApplyPreset,
+                                    onApplyBands
+                                )
+                            } else {
+                                SettingsFeedback(state)
+                                for (tile in studioLayout.visible) {
+                                    key(tile) {
+                                        val disconnected = state.status != ControlStatus.READY
+                                        if (tile.needsExtendedStatus && disconnected &&
+                                            tile != StudioTile.DETAILS
+                                        ) {
+                                            StudioCard {
+                                                Text(
+                                                    stringResource(tile.title),
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                                Text(
+                                                    stringResource(
+                                                        R.string.studio_layout_connect_to_use
+                                                    )
+                                                )
+                                            }
+                                        } else {
+                                            card(tile, true)
+                                        }
                                     }
                                 }
-                            }
-                        }
-
-                        StudioPage.EQUALIZER -> EqualizerSettings(
-                            state,
-                            onLoadSettings,
-                            onApplyPreset,
-                            onApplyBands
-                        )
-
-                        StudioPage.LAYOUT -> StudioLayoutEditor(studioLayout, onLayout)
-
-                        StudioPage.SETTINGS -> {
-                            Text(
-                                stringResource(R.string.studio_settings),
-                                style = MaterialTheme.typography.headlineMedium
-                            )
-                            StudioLayoutEntry {
-                                layoutOrigin = StudioPage.SETTINGS
-                                page = StudioPage.LAYOUT
-                            }
-                            SettingsFeedback(state)
-                            for (tile in displayedSections) {
-                                key(tile) { card(tile, StudioPage.SETTINGS) }
+                                if (studioLayout.hidden.isNotEmpty()) {
+                                    AdditionalSectionsToggle(
+                                        additionalExpanded,
+                                        onToggle = { additionalExpanded = !additionalExpanded }
+                                    )
+                                    if (additionalExpanded) {
+                                        for (tile in studioLayout.hidden) {
+                                            key(tile) { card(tile, false) }
+                                        }
+                                        AdditionalSectionsToggle(
+                                            expanded = true,
+                                            onToggle = { additionalExpanded = false }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -346,6 +357,28 @@ internal fun SoundBridgeScreen(
         if (pairedDevices != null) {
             DevicePicker(pairedDevices, state.selection.target, onDismissDevices, onSelectDevice)
         }
+    }
+}
+
+@Composable
+private fun AdditionalSectionsToggle(expanded: Boolean, onToggle: () -> Unit) {
+    val stateLabel = stringResource(
+        if (expanded) R.string.studio_layout_expanded else R.string.studio_layout_collapsed
+    )
+    OutlinedButton(
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth().semantics { stateDescription = stateLabel }
+    ) {
+        Text(
+            stringResource(R.string.studio_layout_additional),
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            painterResource(
+                if (expanded) R.drawable.ic_studio_collapse else R.drawable.ic_studio_expand
+            ),
+            contentDescription = null
+        )
     }
 }
 

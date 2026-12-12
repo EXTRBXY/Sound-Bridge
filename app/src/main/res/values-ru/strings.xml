@@ -90,7 +90,6 @@
     <string name="eq_preset_mellow">Мягкий</string>
     <string name="eq_preset_custom">Свой %1$d</string>
     <string name="eq_preset_other">Пресет %1$02X</string>
-    <string name="studio_settings">Настройки</string>
     <string name="studio_sound_title">Окружающий звук</string>
     <string name="studio_anc">Шумодав</string>
     <string name="studio_eq_title">Эквалайзер</string>
@@ -294,18 +293,15 @@
     <string name="pressure_history_clear">Удалить локальные показания</string>
     <string name="pressure_history_clear_title">Удалить сохранённые показания?</string>
     <string name="pressure_history_clear_note">Удалятся только данные на этом телефоне. Настройки наушников и журнал Sony не изменятся.</string>
-    <string name="studio_layout_title">Главный экран</string>
-    <string name="studio_layout_summary">Выберите разделы для главного экрана и задайте их порядок.</string>
-    <string name="studio_layout_edit">Изменить список разделов</string>
-    <string name="studio_layout_back_settings">Назад в настройки</string>
-    <string name="studio_layout_home_group">На главном экране</string>
-    <string name="studio_layout_settings_group">В настройках</string>
-    <string name="studio_layout_empty">На главном экране нет разделов.</string>
-    <string name="studio_layout_hide">Переместить в настройки: %1$s</string>
-    <string name="studio_layout_show">Показать на главном экране: %1$s</string>
+    <string name="studio_layout_summary">Перетащите раздел за ручку, чтобы изменить порядок. «+» закрепляет раздел, «−» оставляет его в дополнительных настройках.</string>
+    <string name="studio_layout_edit">Изменить расположение разделов</string>
+    <string name="studio_layout_home_group">Закреплённые разделы</string>
+    <string name="studio_layout_empty">Нет закреплённых разделов.</string>
+    <string name="studio_layout_hide">Открепить: %1$s</string>
+    <string name="studio_layout_show">Закрепить: %1$s</string>
     <string name="studio_layout_up">Переместить выше: %1$s</string>
     <string name="studio_layout_down">Переместить ниже: %1$s</string>
-    <string name="studio_layout_reset">Восстановить исходный состав и порядок</string>
+    <string name="studio_layout_reset">Восстановить исходное расположение</string>
     <string name="studio_layout_connection">Подключение</string>
     <string name="studio_layout_ambient">Шумоподавление и прозрачность</string>
     <string name="studio_layout_equalizer">Эквалайзер</string>
@@ -314,4 +310,9 @@
     <string name="studio_layout_volume">Громкость</string>
     <string name="studio_layout_multipoint">Подключение к двум устройствам</string>
     <string name="studio_layout_priority">Приоритет подключения Bluetooth</string>
+    <string name="studio_layout_done">Готово</string>
+    <string name="studio_layout_additional">Дополнительные настройки</string>
+    <string name="studio_layout_expanded">Развёрнуто</string>
+    <string name="studio_layout_collapsed">Свёрнуто</string>
+    <string name="studio_layout_reorder">Изменить положение: %1$s</string>
 </resources>

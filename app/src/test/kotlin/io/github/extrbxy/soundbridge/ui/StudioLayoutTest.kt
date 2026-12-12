@@ -12,7 +12,7 @@ class StudioLayoutTest {
     private val pressure = StudioTile.PRESSURE
 
     @Test
-    fun `move changes only adjacent visible cards and respects edges`() {
+    fun `move changes adjacent pinned cards and respects edges`() {
         val moved = default.move(equalizer, -1)
         assertEquals(listOf(connection, equalizer, ambient, pressure), moved.visible)
         assertEquals(moved, moved.move(connection, -1))
@@ -50,7 +50,10 @@ class StudioLayoutTest {
             assertEquals(section, shown.visible.last())
             assertTrue(section !in shown.hidden)
             assertEquals(shown, StudioLayout.decode(shown.encode()))
-            assertEquals(hidden, shown.hide(section))
+            val returned = shown.hide(section)
+            assertEquals(hidden.visible, returned.visible)
+            assertEquals(section, returned.hidden.first())
+            assertEquals(hidden.hidden.toSet(), returned.hidden.toSet())
         }
     }
 
@@ -70,5 +73,37 @@ class StudioLayoutTest {
         assertEquals(listOf(connection) + default.hidden, decoded.hidden)
         assertEquals(default, StudioLayout.decode("garbage"))
         assertEquals(default, StudioLayout.decode(null))
+    }
+
+    @Test
+    fun `drag moves through several positions within either group without changing membership`() {
+        val pinned = default.moveTo(pressure, connection)
+        assertEquals(listOf(pressure, connection, ambient, equalizer), pinned.visible)
+        assertEquals(pinned, pinned.moveTo(pressure, StudioTile.UPDATES))
+        val additional = pinned.moveTo(StudioTile.UPDATES, StudioTile.DETAILS)
+        assertEquals(pinned.visible, additional.visible)
+        assertEquals(StudioTile.UPDATES, additional.hidden.first())
+        assertEquals(pinned.hidden.toSet(), additional.hidden.toSet())
+        assertEquals(additional, StudioLayout.decode(additional.encode()))
+    }
+
+    @Test
+    fun `floating card crosses centers in both directions and can skip past visible rows`() {
+        val rows = listOf(DragRow(0, 40f), DragRow(1, 120f), DragRow(2, 200f), DragRow(3, 280f))
+        assertEquals(1, dragTarget(1, 200f, rows))
+        assertEquals(2, dragTarget(1, 201f, rows))
+        assertEquals(3, dragTarget(0, 290f, rows))
+        assertEquals(0, dragTarget(3, 39f, rows))
+        assertEquals(1, dragTarget(3, 100f, rows))
+        assertEquals(0, dragTarget(3, 39f, rows.filterNot { it.index == 3 }))
+        assertEquals(1, dragTarget(1, 120f, emptyList()))
+    }
+
+    @Test
+    fun `duplicated placement is resolved in favor of the pinned group`() {
+        val decoded = StudioLayout.decode("pressure,connection|pressure,ambient,ambient,equalizer")
+        assertEquals(listOf(pressure, connection), decoded.visible)
+        assertEquals(listOf(ambient, equalizer) + default.hidden, decoded.hidden)
+        assertEquals(StudioTile.entries.size, (decoded.visible + decoded.hidden).distinct().size)
     }
 }
