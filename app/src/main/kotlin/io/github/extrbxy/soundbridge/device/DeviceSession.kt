@@ -75,6 +75,11 @@ interface DeviceSession : Closeable {
 
     suspend fun setListening(change: ListeningChange): SettingsIssue? = SettingsIssue.UNAVAILABLE
 
+    suspend fun setSafeListening(
+        change: SafeListeningChange,
+        onWriteAllowed: () -> Boolean
+    ): SettingsIssue? = SettingsIssue.UNAVAILABLE
+
     suspend fun setControl(change: ControlChange): SettingsIssue? = SettingsIssue.UNAVAILABLE
 
     suspend fun readEqualizer(): EqualizerState? = null

@@ -55,12 +55,14 @@ class ProbeController(
     initial: ProbeSelection,
     private val save: (ProbeSelection) -> Unit,
     private val accessIssue: () -> ProbeIssue?,
+    private val onPressureSample: (SoundPressure.Level) -> Unit = {},
     private val open: suspend (DeviceTarget) -> DeviceSession
 ) {
     private val _state = MutableStateFlow(ProbeState(initial))
     val state = _state.asStateFlow()
 
     private val visibleSurfaces = mutableSetOf<Any>()
+    private val adaptiveLeases = mutableMapOf<Any, Connection>()
     private val statusSurfaces = mutableSetOf<Any>()
     private val settingsSurfaces = mutableSetOf<Any>()
     private val unavailableStatus = mutableMapOf<String, MutableSet<StatusQuery>>()
@@ -99,6 +101,23 @@ class ProbeController(
         if (!visible && pressureSurface === surface) setSoundPressureVisible(surface, false)
         if (changed) updateVisibility(visible)
         if (visible && showHeadphoneStatus) active?.statusRequests?.trySend(Unit)
+    }
+
+    /** Retains only this open connection; never requests a reconnect or status polling. */
+    internal fun setAdaptiveSessionLease(owner: Any, retain: Boolean): Boolean {
+        if (!retain) {
+            adaptiveLeases.remove(owner)
+            releaseIfIdle()
+            return false
+        }
+        val connection = active ?: return false
+        if (state.value.status != ControlStatus.READY ||
+            state.value.selection.pause != Pause.NONE
+        ) {
+            return false
+        }
+        adaptiveLeases[owner] = connection
+        return true
     }
 
     fun setHeadphoneControlsVisible(surface: Any, visible: Boolean) {
@@ -218,8 +237,13 @@ class ProbeController(
         enqueue(Command.Mode(mode, TimeSource.Monotonic.markNow(), canStillApply, transparency))
     }
 
-    private fun adaptiveModeAllowed(): Boolean = state.value.headphoneStatus.media.inCall != true &&
-        lastManualMode?.elapsedNow()?.inWholeMilliseconds?.let { it >= 15_000 } != false
+    private fun adaptiveModeAllowed(): Boolean =
+        (visibleSurfaces.isNotEmpty() || hasAdaptiveLease()) &&
+            state.value.headphoneStatus.media.inCall != true &&
+            lastManualMode?.elapsedNow()?.inWholeMilliseconds?.let { it >= 15_000 } != false
+
+    private fun hasAdaptiveLease(): Boolean =
+        active?.let { connection -> adaptiveLeases.containsValue(connection) } == true
 
     fun loadSettings() = enqueue(Command.LoadSettings)
 
@@ -281,6 +305,17 @@ class ProbeController(
         }
         if (available && current.media.inCall != true && !change.matches(settings)) {
             enqueue(Command.Listening(change))
+        }
+    }
+
+    fun changeSafeListening(change: SafeListeningChange) {
+        val current = state.value
+        val safe = current.headphoneStatus.safeListening
+        if (statusSurfaces.isNotEmpty() && current.status == ControlStatus.READY &&
+            safe.available == true && safe.mode == change.expected &&
+            safe.mode != change.preset.mode
+        ) {
+            enqueue(Command.SafeListening(change))
         }
     }
 
@@ -366,7 +401,7 @@ class ProbeController(
     }
 
     private fun releaseIfIdle() {
-        if (visibleSurfaces.isNotEmpty()) return
+        if (visibleSurfaces.isNotEmpty() || hasAdaptiveLease()) return
         if (state.value.pending || active == null) return
         stopSession()
         _state.value = state.value.copy(
@@ -602,6 +637,7 @@ class ProbeController(
         connection.lastPressureRequest = TimeSource.Monotonic.markNow()
         if (active === connection && generation == pressureGeneration) {
             _state.value = state.value.copy(soundPressure = reading)
+            if (reading is SoundPressure.Level) onPressureSample(reading)
         }
     }
 
@@ -735,6 +771,10 @@ class ProbeController(
 
             is Command.Listening -> session.setListening(command.change)
 
+            is Command.SafeListening -> session.setSafeListening(command.change) {
+                statusSurfaces.isNotEmpty() && active === connection
+            }
+
             is Command.Media -> session.controlMedia(command.action)
 
             is Command.Volume -> session.setVolume(command.channel, command.value)
@@ -840,6 +880,8 @@ class ProbeController(
         data class ConnectPeer(val key: String) : Command
 
         data class Listening(val change: ListeningChange) : Command
+
+        data class SafeListening(val change: SafeListeningChange) : Command
 
         data class Media(val action: MediaAction) : Command
 

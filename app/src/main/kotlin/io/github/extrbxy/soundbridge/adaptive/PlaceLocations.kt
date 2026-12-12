@@ -10,7 +10,7 @@ import android.location.LocationManager
 import android.location.LocationRequest
 import java.io.Closeable
 
-/** A foreground-only source. The UI owns its lifetime and only subscribes after explicit opt-in. */
+/** A precise location source owned by the UI or an explicit location foreground service. */
 internal class PlaceLocations(
     private val context: Context,
     private val onLocation: (PlaceFix) -> Unit

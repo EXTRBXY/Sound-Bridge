@@ -50,6 +50,40 @@ class ProbeControllerTest {
         }
 
     @Test
+    fun `an explicit background lease retains only the current socket and releases it on stop`() =
+        runTest {
+            var opened = 0
+            val session = FakeSession()
+            val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+                opened++
+                session
+            }
+            val service = Any()
+            assertFalse(controller.setAdaptiveSessionLease(service, true))
+            runCurrent()
+            assertEquals(0, opened)
+
+            controller.setSurfaceVisible(screen, true)
+            runCurrent()
+            assertTrue(controller.setAdaptiveSessionLease(service, true))
+            controller.setSurfaceVisible(screen, false)
+            runCurrent()
+            assertFalse(session.closed)
+            assertEquals(ControlStatus.READY, controller.state.value.status)
+
+            controller.requestAdaptiveMode(AmbientMode.OFF) { true }
+            runCurrent()
+            assertEquals(listOf(AmbientMode.OFF), session.targets)
+            session.result.complete(AmbientMode.OFF)
+            runCurrent()
+            controller.setAdaptiveSessionLease(service, false)
+            runCurrent()
+            assertTrue(session.closed)
+            assertEquals(1, opened)
+            assertEquals(ControlStatus.IDLE, controller.state.value.status)
+        }
+
+    @Test
     fun `waiting automatic mode is discarded after telemetry resets the connection`() = runTest {
         val first = FakeSession().apply { timedOutQuery = StatusQuery.BATTERY }
         val fresh = FakeSession()
@@ -234,7 +268,14 @@ class ProbeControllerTest {
     @Test
     fun `only the visible meter polls and its result is discarded when it closes`() = runTest {
         val session = FakeSession()
-        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        val samples = mutableListOf<SoundPressure.Level>()
+        val controller = ProbeController(
+            backgroundScope,
+            selection,
+            {},
+            { null },
+            onPressureSample = { samples += it }
+        ) { session }
         controller.setSurfaceVisible(tile, true)
         runCurrent()
 
@@ -254,6 +295,7 @@ class ProbeControllerTest {
         session.pressure.complete(SoundPressure.Level(72))
         runCurrent()
         assertNull(controller.state.value.soundPressure)
+        assertTrue(samples.isEmpty())
         assertEquals(listOf(AmbientMode.OFF), session.targets)
         session.result.complete(AmbientMode.OFF)
         runCurrent()
@@ -263,7 +305,14 @@ class ProbeControllerTest {
     @Test
     fun `current headset pressure is cleared when leaving the meter`() = runTest {
         val session = FakeSession()
-        val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
+        val samples = mutableListOf<SoundPressure.Level>()
+        val controller = ProbeController(
+            backgroundScope,
+            selection,
+            {},
+            { null },
+            onPressureSample = { samples += it }
+        ) { session }
         controller.setSurfaceVisible(screen, true)
         controller.setSoundPressureVisible(screen, true)
         runCurrent()
@@ -272,6 +321,7 @@ class ProbeControllerTest {
         controller.requestSoundPressure(screen)
         runCurrent()
         assertEquals(SoundPressure.Level(70), controller.state.value.soundPressure)
+        assertEquals(listOf(SoundPressure.Level(70)), samples)
         controller.setSurfaceVisible(screen, false)
         runCurrent()
         assertNull(controller.state.value.soundPressure)

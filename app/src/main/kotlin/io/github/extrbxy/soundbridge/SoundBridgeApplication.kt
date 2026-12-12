@@ -11,8 +11,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
+import io.github.extrbxy.soundbridge.adaptive.AdaptiveRuntime
 import io.github.extrbxy.soundbridge.device.DeviceTarget
 import io.github.extrbxy.soundbridge.device.Pause
+import io.github.extrbxy.soundbridge.device.PressureJournalStore
 import io.github.extrbxy.soundbridge.device.ProbeController
 import io.github.extrbxy.soundbridge.device.ProbeIssue
 import io.github.extrbxy.soundbridge.device.ProbeSelection
@@ -24,6 +27,13 @@ import kotlinx.coroutines.MainScope
 
 class SoundBridgeApplication : Application() {
     private val scope = MainScope()
+    internal val adaptive by lazy {
+        AdaptiveRuntime(this, scope, controller) {
+            Toast.makeText(this, R.string.adaptive_places_location_unavailable, Toast.LENGTH_SHORT)
+                .show()
+        }
+    }
+    internal val pressureJournal by lazy { PressureJournalStore(this, scope) }
     internal val updates by lazy { AppUpdates(this, scope) }
     private val preferences by lazy { getSharedPreferences("probe_selection", MODE_PRIVATE) }
     private val adapter: BluetoothAdapter? get() = getSystemService(
@@ -36,9 +46,14 @@ class SoundBridgeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         controller =
-            ProbeController(scope, savedSelection(), ::saveSelection, ::accessIssue) { target ->
-                openSession(target)
-            }
+            ProbeController(
+                scope,
+                savedSelection(),
+                ::saveSelection,
+                ::accessIssue,
+                onPressureSample = { level -> pressureJournal.observe(level) },
+                open = ::openSession
+            )
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = controller.refreshAccess()
         }

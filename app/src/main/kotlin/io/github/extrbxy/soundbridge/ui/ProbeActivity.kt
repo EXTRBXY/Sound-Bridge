@@ -30,9 +30,10 @@ import androidx.lifecycle.withResumed
 import io.github.extrbxy.soundbridge.BuildConfig
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.SoundBridgeApplication
+import io.github.extrbxy.soundbridge.adaptive.AdaptiveService
 import io.github.extrbxy.soundbridge.adaptive.MotionRuntime
 import io.github.extrbxy.soundbridge.adaptive.PlaceLocations
-import io.github.extrbxy.soundbridge.adaptive.PlaceRuntime
+import io.github.extrbxy.soundbridge.device.ControlStatus
 import io.github.extrbxy.soundbridge.device.DeviceTarget
 import io.github.extrbxy.soundbridge.device.Pause
 import io.github.extrbxy.soundbridge.device.ProbeIssue
@@ -53,13 +54,17 @@ class ProbeActivity : ComponentActivity() {
     private var requestingTile by mutableStateOf(false)
     private var pendingInstallName: String? = null
     private var pendingLocationAction: (() -> Unit)? = null
-    private val places: PlaceRuntime by lazy {
-        PlaceRuntime(applicationContext, lifecycleScope, controller, { motion.placeChanged() }) {
-            message(R.string.adaptive_places_location_unavailable)
+    private val adaptive get() = app.adaptive
+    private val places get() = adaptive.places
+    private val motion get() = adaptive.motion
+    private val requestAdaptiveNotifications = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch { lifecycle.withResumed { startAdaptiveBackground() } }
+        } else {
+            message(R.string.adaptive_background_permission)
         }
-    }
-    private val motion: MotionRuntime by lazy {
-        MotionRuntime(applicationContext, controller) { places.allowsMotion() }
     }
     private val requestMotionPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -147,6 +152,7 @@ class ProbeActivity : ComponentActivity() {
                 onOpenBluetooth = ::openBluetoothSettings,
                 onOpenSoundSettings = ::openSoundSettings,
                 onListening = controller::changeListening,
+                onSafeListening = controller::changeSafeListening,
                 onPowerOff = controller::powerOffHeadphones,
                 onControlsVisible = { controller.setHeadphoneControlsVisible(this, it) },
                 onApplyAmbient = controller::setAmbientSettings,
@@ -155,7 +161,15 @@ class ProbeActivity : ComponentActivity() {
                 adaptiveSection = {
                     AdaptivePlacesCard(places, ::withPreciseLocation)
                     AdaptiveMotionCard(motion, ::setMotionEnabled)
+                    AdaptiveBackgroundCard(
+                        adaptive.runningInBackground,
+                        state.status == ControlStatus.READY &&
+                            (places.config.enabled || (motion.enabled && motion.permitted)),
+                        ::startAdaptiveBackground,
+                        { stopService(AdaptiveService.intent(this)) }
+                    )
                 },
+                pressureJournalSection = { PressureJournalCard(app.pressureJournal) },
                 versionSection = { showDetails ->
                     if (BuildConfig.DEBUG) {
                         if (showDetails) VersionLabel()
@@ -189,14 +203,45 @@ class ProbeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         controller.refreshAccess()
-        places.resume()
-        motion.resume()
+        adaptive.setScreenVisible(true)
+        app.pressureJournal.refresh()
     }
 
     override fun onPause() {
-        motion.pause()
-        places.pause()
+        adaptive.setScreenVisible(false)
+        app.pressureJournal.flush()
         super.onPause()
+    }
+
+    private fun startAdaptiveBackground() {
+        if (adaptive.runningInBackground ||
+            controller.state.value.status != ControlStatus.READY ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestAdaptiveNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        if (!AdaptiveService.canNotify(this)) {
+            message(R.string.adaptive_background_permission)
+            return
+        }
+        if (places.config.enabled && !PlaceLocations.hasPrecisePermission(this)) {
+            message(R.string.adaptive_places_precise_required)
+            return
+        }
+        try {
+            startForegroundService(AdaptiveService.intent(this, AdaptiveService.START))
+        } catch (_: IllegalStateException) {
+            message(R.string.adaptive_background_failed)
+        } catch (_: SecurityException) {
+            message(R.string.adaptive_background_failed)
+        }
     }
 
     private fun setMotionEnabled(enabled: Boolean) {

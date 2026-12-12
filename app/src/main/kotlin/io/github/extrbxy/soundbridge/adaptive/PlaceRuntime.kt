@@ -48,6 +48,12 @@ internal class PlaceRuntime(
         stopSource()
     }
 
+    fun cancelScreenCapture() {
+        if (!capturing) return
+        cancelCapture()
+        reconcile()
+    }
+
     fun setEnabled(enabled: Boolean) {
         if (enabled && config.places.isEmpty()) return
         if (enabled && !PlaceLocations.hasPrecisePermission(context)) {

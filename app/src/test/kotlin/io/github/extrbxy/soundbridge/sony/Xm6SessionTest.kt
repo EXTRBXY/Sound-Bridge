@@ -19,6 +19,9 @@ import io.github.extrbxy.soundbridge.device.ListeningChange
 import io.github.extrbxy.soundbridge.device.ListeningMode
 import io.github.extrbxy.soundbridge.device.MediaAction
 import io.github.extrbxy.soundbridge.device.PowerMode
+import io.github.extrbxy.soundbridge.device.SafeListeningChange
+import io.github.extrbxy.soundbridge.device.SafeListeningMode
+import io.github.extrbxy.soundbridge.device.SafeListeningPreset
 import io.github.extrbxy.soundbridge.device.SettingsIssue
 import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.StatusQuery
@@ -616,6 +619,38 @@ class Xm6SessionTest {
     }
 
     @Test
+    fun `safe listening changes only from matching known state and waits for reported flags`() =
+        runTest {
+            val headset = ScriptedHeadset(supportsTable2 = true)
+            val session = Xm6Session(headset)
+            backgroundScope.launch { session.monitor {} }
+            session.synchronize()
+            session.readStatus(StatusQuery.VOICE_PROFILE)
+            session.readStatus(StatusQuery.SAFE_LISTENING)
+
+            val off = SafeListeningMode(false, false)
+            val preview = SafeListeningChange(off, SafeListeningPreset.PREVIEW)
+            assertEquals(SettingsIssue.UNAVAILABLE, session.setSafeListening(preview) { true })
+            headset.notifyStatus(byteArrayOf(0x59, 2, 1, 1), table = 0x0e)
+            runCurrent()
+            assertEquals(SettingsIssue.UNAVAILABLE, session.setSafeListening(preview) { false })
+            assertTrue(headset.table2Requests.none { it.first() == 0x58 })
+
+            assertEquals(null, session.setSafeListening(preview) { true })
+            val actual = SafeListeningPreset.PREVIEW.mode
+            assertEquals(actual, session.statusUpdates.value.safeListening.mode)
+            assertEquals(listOf(0x58, 2, 1, 0), headset.table2Requests.last())
+            assertEquals(SettingsIssue.UNAVAILABLE, session.setSafeListening(preview) { true })
+
+            headset.ignoreSafeListeningEvent = true
+            val recording = SafeListeningChange(actual, SafeListeningPreset.RECORDING)
+            assertEquals(SettingsIssue.UNAVAILABLE, session.setSafeListening(recording) { true })
+            assertEquals(null, session.statusUpdates.value.safeListening.mode)
+            assertEquals(listOf(0x58, 2, 0, 1), headset.table2Requests.last())
+            assertEquals(2, headset.table2Requests.count { it.first() == 0x58 })
+        }
+
+    @Test
     fun `connecting a saved peer is one Classic request with device readback`() = runTest {
         val headset = ScriptedHeadset(
             supportsTable2 = true,
@@ -790,6 +825,7 @@ class Xm6SessionTest {
         private var cinema: Byte = 1
         var pressureLevel = 73
         var safeListeningAvailability: Byte = 0
+        var ignoreSafeListeningEvent = false
         var ignorePressureReply = false
         val table2Requests = mutableListOf<List<Int>>()
         private var eq = byteArrayOf(0x57, 4, 0, 10) + ByteArray(10) { 6 }
@@ -874,6 +910,11 @@ class Xm6SessionTest {
                         byteArrayOf(0x57, 2, safeListeningAvailability),
                         table = 0x0e
                     )
+
+                    0x58 -> if (!ignoreSafeListeningEvent) {
+                        val event = frame.payload.copyOf().apply { this[0] = 0x59 }
+                        reply(event, table = 0x0e)
+                    }
 
                     0x5a -> if (!ignorePressureReply) {
                         reply(byteArrayOf(0x5b, 2, 100, 0))

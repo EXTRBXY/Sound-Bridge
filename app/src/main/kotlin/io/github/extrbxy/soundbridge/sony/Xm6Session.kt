@@ -17,6 +17,7 @@ import io.github.extrbxy.soundbridge.device.ListeningChange
 import io.github.extrbxy.soundbridge.device.ListeningMode
 import io.github.extrbxy.soundbridge.device.ListeningSettings
 import io.github.extrbxy.soundbridge.device.MediaAction
+import io.github.extrbxy.soundbridge.device.SafeListeningChange
 import io.github.extrbxy.soundbridge.device.SafeListeningStatus
 import io.github.extrbxy.soundbridge.device.SettingsIssue
 import io.github.extrbxy.soundbridge.device.SoundPressure
@@ -508,6 +509,41 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         // Explicit user power-off, never the reset/factory value.
         exchange(byteArrayOf(0x24, 0x03, 0x01), responseCommand = null)
         return true
+    }
+
+    override suspend fun setSafeListening(
+        change: SafeListeningChange,
+        onWriteAllowed: () -> Boolean
+    ): SettingsIssue? {
+        check(initialized)
+        val inquiry = pressureInquiry ?: return SettingsIssue.UNAVAILABLE
+        val before = status.value.safeListening
+        if (before.available != true || before.mode != change.expected || !onWriteAllowed()) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        val desired = change.preset.mode
+        if (before.mode == desired) return null
+        val response = exchange(
+            Xm6SafeListening.setMode(inquiry, desired),
+            Xm6SafeListening.EVENT_MODE,
+            optionalReply = true,
+            table = TABLE_2
+        )
+        val actual = response?.let { Xm6SafeListening.modeEvent(it, inquiry) }
+        val currentStatus = status.value
+        if (actual == null) {
+            // 0x57 cannot refresh the mode; do not retain the pre-write state as confirmed.
+            if (currentStatus.safeListening == before) {
+                status.value = currentStatus.copy(safeListening = before.copy(mode = null))
+            }
+            return SettingsIssue.UNAVAILABLE
+        }
+        if (currentStatus.safeListening.available != true ||
+            currentStatus.safeListening.mode != actual
+        ) {
+            return SettingsIssue.UNAVAILABLE
+        }
+        return if (actual == desired) null else SettingsIssue.REJECTED
     }
 
     override suspend fun setListening(change: ListeningChange): SettingsIssue? {

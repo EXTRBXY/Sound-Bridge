@@ -62,6 +62,7 @@ import io.github.extrbxy.soundbridge.device.ListeningChange
 import io.github.extrbxy.soundbridge.device.MediaAction
 import io.github.extrbxy.soundbridge.device.Pause
 import io.github.extrbxy.soundbridge.device.ProbeState
+import io.github.extrbxy.soundbridge.device.SafeListeningChange
 import io.github.extrbxy.soundbridge.device.VolumeChannel
 
 private enum class StudioPage { HOME, EQUALIZER, SETTINGS }
@@ -96,12 +97,14 @@ internal fun SoundBridgeScreen(
     onOpenBluetooth: () -> Unit,
     onOpenSoundSettings: () -> Unit,
     onListening: (ListeningChange) -> Unit,
+    onSafeListening: (SafeListeningChange) -> Unit,
     onPowerOff: () -> Unit,
     onControlsVisible: (Boolean) -> Unit,
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
     adaptiveSection: @Composable () -> Unit,
+    pressureJournalSection: @Composable () -> Unit,
     versionSection: @Composable (showDetails: Boolean) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
@@ -181,8 +184,11 @@ internal fun SoundBridgeScreen(
                             SafeListeningCard(
                                 state.headphoneStatus.safeListening.takeIf {
                                     state.status == ControlStatus.READY
-                                }
+                                },
+                                !state.pending && !state.settingsPending && !openingSony,
+                                onSafeListening
                             )
+                            pressureJournalSection()
                             DeviceControlsCard(state, openingSony, onControlChanged)
                             MediaAndConnectionCards(
                                 state,
