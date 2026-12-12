@@ -162,9 +162,9 @@ class ProbeActivity : ComponentActivity() {
                 onApplyAmbient = controller::setAmbientSettings,
                 onApplyPreset = controller::setEqualizerPreset,
                 onApplyBands = controller::setEqualizerBands,
-                adaptiveSection = {
-                    AdaptivePlacesCard(places, ::withPreciseLocation)
-                    AdaptiveMotionCard(motion, ::setMotionEnabled)
+                placesSection = { AdaptivePlacesCard(places, ::withPreciseLocation) },
+                motionSection = { AdaptiveMotionCard(motion, ::setMotionEnabled) },
+                backgroundSection = {
                     AdaptiveBackgroundCard(
                         adaptive.runningInBackground,
                         state.status == ControlStatus.READY &&
@@ -174,7 +174,7 @@ class ProbeActivity : ComponentActivity() {
                     )
                 },
                 pressureJournalSection = { PressureJournalCard(app.pressureJournal) },
-                versionSection = { showDetails ->
+                versionSection = { showDetails, showPrompt ->
                     if (BuildConfig.DEBUG) {
                         if (showDetails) VersionLabel()
                     } else {
@@ -182,7 +182,7 @@ class ProbeActivity : ComponentActivity() {
                         UpdateSection(
                             state = update,
                             showDetails = showDetails,
-                            allowPrompt = pairedDevices == null,
+                            allowPrompt = showPrompt && pairedDevices == null,
                             onCheck = { app.updates.check(manual = true) },
                             onDismiss = app.updates::dismissPrompt,
                             onInstall = app.updates::prepareInstall

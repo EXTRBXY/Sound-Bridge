@@ -30,10 +30,13 @@ import io.github.extrbxy.soundbridge.device.canConnectPeer
 import io.github.extrbxy.soundbridge.device.canWrite
 import kotlin.math.roundToInt
 
+internal enum class MediaCardContent { PLAYBACK, VOLUME, MULTIPOINT, PRIORITY, PEERS }
+
 @Composable
 internal fun MediaAndConnectionCards(
     state: ProbeState,
     openingSony: Boolean,
+    controls: MediaCardContent,
     onAction: (MediaAction) -> Unit,
     onVolume: (VolumeChannel, Int) -> Unit,
     onLinkChange: (LinkChange) -> Unit,
@@ -46,13 +49,17 @@ internal fun MediaAndConnectionCards(
     val media = state.headphoneStatus.media
     val channel = if (media.inCall == true) VolumeChannel.CALL else VolumeChannel.MUSIC
     val volume = media.volume(channel).takeIf { media.canAdjust(channel) }
-    if (media.controlAvailable || volume != null) {
+    val showPlayback = controls == MediaCardContent.PLAYBACK && media.controlAvailable
+    val showVolume = controls == MediaCardContent.VOLUME && volume != null
+    if (showPlayback || showVolume) {
         StudioCard {
             Text(
-                stringResource(R.string.media_controls),
+                stringResource(
+                    if (showPlayback) R.string.media_controls else R.string.studio_layout_volume
+                ),
                 style = MaterialTheme.typography.titleLarge
             )
-            if (media.controlAvailable) {
+            if (showPlayback) {
                 val playing = media.playing
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     MediaButton(R.string.media_previous, enabled) { onAction(MediaAction.PREVIOUS) }
@@ -64,7 +71,7 @@ internal fun MediaAndConnectionCards(
                     MediaButton(R.string.media_next, enabled) { onAction(MediaAction.NEXT) }
                 }
             }
-            if (volume != null) {
+            if (showVolume) {
                 VolumeSlider(channel, volume, enabled, onVolume)
             }
         }
@@ -73,13 +80,21 @@ internal fun MediaAndConnectionCards(
     val multipoint = state.headphoneStatus.controls.toggles[HeadphoneToggle.MULTIPOINT]
     val peers = state.headphoneStatus.peers
     val priority = state.headphoneStatus.connectionPriority
-    if (multipoint != null || peers != null || priority != null) {
+    val linkTitle = when (controls) {
+        MediaCardContent.MULTIPOINT -> R.string.studio_layout_multipoint.takeIf {
+            multipoint != null
+        }
+
+        MediaCardContent.PRIORITY -> R.string.studio_layout_priority.takeIf { priority != null }
+
+        MediaCardContent.PEERS -> R.string.bluetooth_connections.takeIf { peers != null }
+
+        else -> null
+    }
+    if (linkTitle != null) {
         StudioCard {
-            Text(
-                stringResource(R.string.bluetooth_connections),
-                style = MaterialTheme.typography.titleLarge
-            )
-            if (multipoint != null) {
+            Text(stringResource(linkTitle), style = MaterialTheme.typography.titleLarge)
+            if (controls == MediaCardContent.MULTIPOINT && multipoint != null) {
                 val label = if (multipoint) R.string.multipoint_on else R.string.multipoint_off
                 Text(stringResource(label))
                 val change = LinkChange.Multipoint(!multipoint)
@@ -94,7 +109,7 @@ internal fun MediaAndConnectionCards(
                     }
                 }
             }
-            if (priority != null) {
+            if (controls == MediaCardContent.PRIORITY && priority != null) {
                 val value = when (priority) {
                     ConnectionPriority.SOUND_QUALITY -> R.string.priority_quality
                     ConnectionPriority.STABILITY -> R.string.priority_stability
@@ -118,7 +133,7 @@ internal fun MediaAndConnectionCards(
                     }
                 }
             }
-            if (peers != null) {
+            if (controls == MediaCardContent.PEERS && peers != null) {
                 val title = if (peers.isEmpty()) R.string.no_peers else R.string.headphone_peers
                 Text(
                     stringResource(title),

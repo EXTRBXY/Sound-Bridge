@@ -25,7 +25,7 @@ class StudioLayoutTest {
     fun `hiding moves out of home and restoring puts a card at the end`() {
         val hidden = default.hide(ambient)
         assertEquals(listOf(connection, equalizer, pressure), hidden.visible)
-        assertEquals(listOf(ambient), hidden.hidden)
+        assertEquals(listOf(ambient) + default.hidden, hidden.hidden)
         assertEquals(listOf(connection, equalizer, pressure, ambient), hidden.show(ambient).visible)
         assertEquals(hidden, hidden.hide(ambient))
         assertEquals(hidden, hidden.show(equalizer))
@@ -41,10 +41,33 @@ class StudioLayoutTest {
     }
 
     @Test
+    fun `every settings section can be moved to home and back with its stable ID`() {
+        assertTrue(default.hidden.isNotEmpty())
+        assertEquals(StudioTile.entries.size, StudioTile.entries.map { it.stableId }.toSet().size)
+        for (section in StudioTile.entries) {
+            val hidden = default.hide(section)
+            val shown = hidden.show(section)
+            assertEquals(section, shown.visible.last())
+            assertTrue(section !in shown.hidden)
+            assertEquals(shown, StudioLayout.decode(shown.encode()))
+            assertEquals(hidden, shown.hide(section))
+        }
+    }
+
+    @Test
+    fun `preserves hidden and reordered sections from the four-card layout`() {
+        val existing = StudioLayout.decode("pressure,connection|ambient,equalizer")
+        assertEquals(listOf(pressure, connection), existing.visible)
+        assertTrue(existing.hidden.containsAll(listOf(ambient, equalizer, StudioTile.UPDATES)))
+        val empty = StudioLayout.decode("|connection,ambient,equalizer,pressure")
+        assertTrue(empty.visible.isEmpty())
+    }
+
+    @Test
     fun `keeps valid IDs and appends cards that were not yet known when saved`() {
         val decoded = StudioLayout.decode("pressure,pressure,other,ambient|connection,other")
         assertEquals(listOf(pressure, ambient, equalizer), decoded.visible)
-        assertEquals(listOf(connection), decoded.hidden)
+        assertEquals(listOf(connection) + default.hidden, decoded.hidden)
         assertEquals(default, StudioLayout.decode("garbage"))
         assertEquals(default, StudioLayout.decode(null))
     }

@@ -47,7 +47,7 @@ internal fun StudioLayoutEditor(layout: StudioLayout, onLayout: (StudioLayout) -
         if (layout.visible.isEmpty()) Text(stringResource(R.string.studio_layout_empty))
         for ((index, tile) in layout.visible.withIndex()) {
             key(tile) {
-                val name = stringResource(tile.label)
+                val name = stringResource(tile.title)
                 if (index != 0) HorizontalDivider()
                 Row(
                     Modifier.fillMaxWidth(),
@@ -88,7 +88,7 @@ internal fun StudioLayoutEditor(layout: StudioLayout, onLayout: (StudioLayout) -
             for ((index, tile) in layout.hidden.withIndex()) {
                 key(tile) {
                     if (index != 0) HorizontalDivider()
-                    val name = stringResource(tile.label)
+                    val name = stringResource(tile.title)
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { onLayout(layout.show(tile)) }) {
                         Text(stringResource(R.string.studio_layout_show, name))
@@ -102,11 +102,4 @@ internal fun StudioLayoutEditor(layout: StudioLayout, onLayout: (StudioLayout) -
             Text(stringResource(R.string.studio_layout_reset))
         }
     }
-}
-
-private val StudioTile.label: Int get() = when (this) {
-    StudioTile.CONNECTION -> R.string.studio_layout_connection
-    StudioTile.AMBIENT -> R.string.studio_layout_ambient
-    StudioTile.EQUALIZER -> R.string.studio_layout_equalizer
-    StudioTile.PRESSURE -> R.string.pressure_title
 }

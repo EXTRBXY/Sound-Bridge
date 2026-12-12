@@ -36,6 +36,7 @@ import java.util.Locale
 
 @Composable
 internal fun DeviceControlsCard(
+    section: StudioTile,
     state: ProbeState,
     openingSony: Boolean,
     onChange: (ControlChange) -> Unit
@@ -43,40 +44,60 @@ internal fun DeviceControlsCard(
     if (state.status != ControlStatus.READY) return
     val enabled = !openingSony && !state.pending
     val settings = state.headphoneStatus.controls
-    val systemToggles = HeadphoneToggle.entries.filter {
-        it != HeadphoneToggle.SPEAK_TO_CHAT && it != HeadphoneToggle.MULTIPOINT &&
-            it in settings.toggles
+    val toggle = when (section) {
+        StudioTile.TOUCH -> HeadphoneToggle.TOUCH
+        StudioTile.AUTO_PAUSE -> HeadphoneToggle.AUTO_PAUSE
+        StudioTile.HEAD_GESTURES -> HeadphoneToggle.HEAD_GESTURES
+        StudioTile.SIDETONE -> HeadphoneToggle.SIDETONE
+        else -> null
     }
-    if (systemToggles.isNotEmpty() || settings.buttonCycle != null || settings.powerMode != null) {
+    if (toggle != null) {
+        val value = settings.toggles[toggle] ?: return
         StudioCard {
-            Text(
-                stringResource(R.string.device_controls),
-                style = MaterialTheme.typography.titleLarge
-            )
-            systemToggles.forEach { setting ->
-                val value = settings.toggles.getValue(setting)
-                SettingSwitch(setting.label(), value, enabled) {
-                    onChange(ControlChange.Toggle(setting, it))
+            SettingSwitch(toggle.label(), value, enabled) {
+                onChange(ControlChange.Toggle(toggle, it))
+            }
+        }
+        return
+    }
+
+    when (section) {
+        StudioTile.VOICE -> {
+            val guidance = settings.toggles[HeadphoneToggle.VOICE_GUIDANCE]
+            if (guidance == null && settings.voiceLanguageTag == null &&
+                settings.voiceVolume == null
+            ) {
+                return
+            }
+            StudioCard {
+                if (guidance != null) {
+                    SettingSwitch(R.string.voice_guidance, guidance, enabled) {
+                        onChange(ControlChange.Toggle(HeadphoneToggle.VOICE_GUIDANCE, it))
+                    }
+                }
+                settings.voiceLanguageTag?.let { tag ->
+                    val locale = LocalConfiguration.current.locales[0]
+                    val language = Locale.forLanguageTag(tag).getDisplayName(locale)
+                    Text(
+                        stringResource(R.string.voice_language_current, language),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                settings.voiceVolume?.let { volume ->
+                    Choice(
+                        R.string.voice_volume,
+                        volume,
+                        (-2..2).toList(),
+                        ::voiceVolumeLabel,
+                        enabled
+                    ) { onChange(ControlChange.VoiceVolume(it)) }
                 }
             }
-            settings.voiceLanguageTag?.let { tag ->
-                val locale = LocalConfiguration.current.locales[0]
-                val language = Locale.forLanguageTag(tag).getDisplayName(locale)
-                Text(
-                    stringResource(R.string.voice_language_current, language),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            settings.voiceVolume?.let { volume ->
-                Choice(
-                    R.string.voice_volume,
-                    volume,
-                    (-2..2).toList(),
-                    ::voiceVolumeLabel,
-                    enabled
-                ) { onChange(ControlChange.VoiceVolume(it)) }
-            }
-            settings.buttonCycle?.let { cycle ->
+        }
+
+        StudioTile.BUTTON_CYCLE -> {
+            val cycle = settings.buttonCycle ?: return
+            StudioCard {
                 Choice(
                     R.string.button_cycle,
                     cycle,
@@ -85,18 +106,21 @@ internal fun DeviceControlsCard(
                     enabled
                 ) { onChange(ControlChange.Cycle(it)) }
             }
-            settings.powerMode?.let { mode ->
-                Choice(
-                    R.string.auto_power,
-                    mode,
-                    PowerMode.entries,
-                    PowerMode::label,
-                    enabled
-                ) { onChange(ControlChange.Power(it)) }
+        }
+
+        StudioTile.AUTO_POWER -> {
+            val mode = settings.powerMode ?: return
+            StudioCard {
+                Choice(R.string.auto_power, mode, PowerMode.entries, PowerMode::label, enabled) {
+                    onChange(ControlChange.Power(it))
+                }
             }
         }
+
+        else -> Unit
     }
 
+    if (section != StudioTile.SPEAK_TO_CHAT) return
     val talking = settings.toggles[HeadphoneToggle.SPEAK_TO_CHAT]
     if (talking != null) {
         StudioCard {

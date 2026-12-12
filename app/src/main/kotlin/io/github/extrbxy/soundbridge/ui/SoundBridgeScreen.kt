@@ -106,9 +106,11 @@ internal fun SoundBridgeScreen(
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
-    adaptiveSection: @Composable () -> Unit,
+    placesSection: @Composable () -> Unit,
+    motionSection: @Composable () -> Unit,
+    backgroundSection: @Composable () -> Unit,
     pressureJournalSection: @Composable () -> Unit,
-    versionSection: @Composable (showDetails: Boolean) -> Unit
+    versionSection: @Composable (showDetails: Boolean, showPrompt: Boolean) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
     var equalizerOrigin by rememberSaveable { mutableStateOf(StudioPage.HOME) }
@@ -121,11 +123,26 @@ internal fun SoundBridgeScreen(
     }
     LaunchedEffect(page) { screenScroll.scrollTo(0) }
     BackHandler(enabled = page != StudioPage.HOME) { page = backPage }
+    val displayedSections = when (page) {
+        StudioPage.HOME -> studioLayout.visible
+        StudioPage.SETTINGS -> studioLayout.hidden
+        else -> emptyList()
+    }
+    val controlsVisible = displayedSections.any { it.needsExtendedStatus }
+    LifecycleResumeEffect(controlsVisible) {
+        if (controlsVisible) onControlsVisible(true)
+        onPauseOrDispose { if (controlsVisible) onControlsVisible(false) }
+    }
     val card: @Composable (StudioTile, StudioPage) -> Unit = { tile, origin ->
         when (tile) {
-            StudioTile.CONNECTION -> {
-                DeviceCard(state, openingSony, onChooseDevice, onConnect, onDisconnect)
-            }
+            StudioTile.CONNECTION -> DeviceCard(
+                state,
+                openingSony,
+                onChooseDevice,
+                onConnect,
+                onDisconnect,
+                showActions = true
+            )
 
             StudioTile.AMBIENT -> ModeControls(state, openingSony, onMode, onApplyAmbient)
 
@@ -139,6 +156,89 @@ internal fun SoundBridgeScreen(
                 { onPressureVisible(it, origin == StudioPage.HOME) },
                 onReadPressure
             )
+
+            StudioTile.DETAILS -> HeadphoneDetails(state)
+
+            StudioTile.DSEE -> DseeCard(state, openingSony, onDsee)
+
+            StudioTile.LISTENING -> ListeningCard(state, openingSony, onListening)
+
+            StudioTile.SPATIAL -> SpatialAudioCard(onOpenSoundSettings, onOpenBluetooth)
+
+            StudioTile.SAFE_LISTENING -> SafeListeningCard(
+                state.headphoneStatus.safeListening.takeIf { state.status == ControlStatus.READY },
+                !state.pending && !state.settingsPending && !openingSony,
+                onSafeListening
+            )
+
+            StudioTile.PRESSURE_HISTORY -> pressureJournalSection()
+
+            StudioTile.TOUCH, StudioTile.AUTO_PAUSE, StudioTile.HEAD_GESTURES, StudioTile.SIDETONE,
+            StudioTile.VOICE, StudioTile.BUTTON_CYCLE, StudioTile.AUTO_POWER,
+            StudioTile.SPEAK_TO_CHAT -> DeviceControlsCard(
+                tile,
+                state,
+                openingSony,
+                onControlChanged
+            )
+
+            StudioTile.MEDIA, StudioTile.VOLUME, StudioTile.MULTIPOINT,
+            StudioTile.BLUETOOTH_PRIORITY, StudioTile.BLUETOOTH -> MediaAndConnectionCards(
+                state,
+                openingSony,
+                when (tile) {
+                    StudioTile.MEDIA -> MediaCardContent.PLAYBACK
+                    StudioTile.VOLUME -> MediaCardContent.VOLUME
+                    StudioTile.MULTIPOINT -> MediaCardContent.MULTIPOINT
+                    StudioTile.BLUETOOTH_PRIORITY -> MediaCardContent.PRIORITY
+                    else -> MediaCardContent.PEERS
+                },
+                onMediaAction,
+                onVolume,
+                onLinkChange,
+                onPlaybackSource,
+                onConnectPeer
+            )
+
+            StudioTile.LE_AUDIO -> LeAudioStatusCard(
+                state.selection.target,
+                onOpenBluetooth,
+                onOpenSonyGuide
+            )
+
+            StudioTile.PAIRING -> PairingCard(state, openingSony, onPairingMode, onOpenBluetooth)
+
+            StudioTile.POWER_OFF -> PowerOffButton(state, openingSony, onPowerOff)
+
+            StudioTile.PLACES -> placesSection()
+
+            StudioTile.MOTION -> motionSection()
+
+            StudioTile.BACKGROUND -> backgroundSection()
+
+            StudioTile.QUICK_CYCLE -> TileCard(
+                R.string.cycle_tile_title,
+                R.string.cycle_tile_description,
+                R.string.add_tile,
+                !requestingTile,
+                onAddCycleTile
+            )
+
+            StudioTile.QUICK_PICKER -> TileCard(
+                R.string.mode_picker_tile_label,
+                R.string.picker_tile_description,
+                R.string.add_mode_picker_tile,
+                !requestingTile,
+                onAddPickerTile
+            )
+
+            StudioTile.MAINTENANCE -> MaintenanceCard(
+                !openingSony && state.selection.pause != Pause.SONY_HANDOFF,
+                onOpenSony,
+                onOpenSonyGuide
+            )
+
+            StudioTile.UPDATES -> versionSection(true, false)
         }
     }
 
@@ -189,8 +289,28 @@ internal fun SoundBridgeScreen(
                                     page = StudioPage.LAYOUT
                                 }
                             }
-                            for (tile in studioLayout.visible) {
-                                key(tile) { card(tile, StudioPage.HOME) }
+                            SettingsFeedback(state)
+                            for (tile in displayedSections) {
+                                key(tile) {
+                                    val disconnected = state.status != ControlStatus.READY
+                                    if (tile.needsExtendedStatus && disconnected &&
+                                        tile != StudioTile.DETAILS
+                                    ) {
+                                        StudioCard {
+                                            Text(
+                                                stringResource(tile.title),
+                                                style = MaterialTheme.typography.titleLarge
+                                            )
+                                            Text(
+                                                stringResource(
+                                                    R.string.studio_layout_connect_to_use
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        card(tile, StudioPage.HOME)
+                                    }
+                                }
                             }
                         }
 
@@ -204,10 +324,6 @@ internal fun SoundBridgeScreen(
                         StudioPage.LAYOUT -> StudioLayoutEditor(studioLayout, onLayout)
 
                         StudioPage.SETTINGS -> {
-                            LifecycleResumeEffect(Unit) {
-                                onControlsVisible(true)
-                                onPauseOrDispose { onControlsVisible(false) }
-                            }
                             Text(
                                 stringResource(R.string.studio_settings),
                                 style = MaterialTheme.typography.headlineMedium
@@ -216,95 +332,17 @@ internal fun SoundBridgeScreen(
                                 layoutOrigin = StudioPage.SETTINGS
                                 page = StudioPage.LAYOUT
                             }
-                            if (studioLayout.hidden.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.studio_layout_settings_group),
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                                for (tile in studioLayout.hidden) {
-                                    key(tile) {
-                                        if (tile == StudioTile.CONNECTION) {
-                                            DeviceCard(
-                                                state,
-                                                openingSony,
-                                                onChooseDevice,
-                                                onConnect,
-                                                onDisconnect,
-                                                showActions = true
-                                            )
-                                        } else {
-                                            card(tile, StudioPage.SETTINGS)
-                                        }
-                                    }
-                                }
-                            }
-                            if (StudioTile.CONNECTION !in studioLayout.hidden) {
-                                DeviceCard(
-                                    state,
-                                    openingSony,
-                                    onChooseDevice,
-                                    onConnect,
-                                    onDisconnect,
-                                    showActions = true
-                                )
-                            }
-                            HeadphoneDetails(state, openingSony, onDsee)
-                            ListeningCard(state, openingSony, onListening)
-                            SpatialAudioCard(onOpenSoundSettings, onOpenBluetooth)
-                            SafeListeningCard(
-                                state.headphoneStatus.safeListening.takeIf {
-                                    state.status == ControlStatus.READY
-                                },
-                                !state.pending && !state.settingsPending && !openingSony,
-                                onSafeListening
-                            )
-                            pressureJournalSection()
-                            DeviceControlsCard(state, openingSony, onControlChanged)
-                            MediaAndConnectionCards(
-                                state,
-                                openingSony,
-                                onMediaAction,
-                                onVolume,
-                                onLinkChange,
-                                onPlaybackSource,
-                                onConnectPeer
-                            )
-                            LeAudioStatusCard(
-                                state.selection.target,
-                                onOpenBluetooth,
-                                onOpenSonyGuide
-                            )
-                            PairingCard(state, openingSony, onPairingMode, onOpenBluetooth)
-                            PowerOffButton(state, openingSony, onPowerOff)
                             SettingsFeedback(state)
-                            adaptiveSection()
-                            TileCard(
-                                R.string.cycle_tile_title,
-                                R.string.cycle_tile_description,
-                                R.string.add_tile,
-                                !requestingTile,
-                                onAddCycleTile
-                            )
-                            TileCard(
-                                R.string.mode_picker_tile_label,
-                                R.string.picker_tile_description,
-                                R.string.add_mode_picker_tile,
-                                !requestingTile,
-                                onAddPickerTile
-                            )
-                            MaintenanceCard(
-                                !openingSony && state.selection.pause != Pause.SONY_HANDOFF,
-                                onOpenSony,
-                                onOpenSonyGuide
-                            )
-                            versionSection(true)
+                            for (tile in displayedSections) {
+                                key(tile) { card(tile, StudioPage.SETTINGS) }
+                            }
                         }
                     }
                 }
             }
         }
-        // Keep the update dialog available on every page, even when the version card is hidden.
-        if (page != StudioPage.SETTINGS) versionSection(false)
+        // The global update prompt is independent of the card placement.
+        versionSection(false, true)
         if (pairedDevices != null) {
             DevicePicker(pairedDevices, state.selection.target, onDismissDevices, onSelectDevice)
         }
@@ -421,8 +459,7 @@ private fun DeviceCard(
 }
 
 @Composable
-private fun HeadphoneDetails(state: ProbeState, openingSony: Boolean, onDsee: (Boolean) -> Unit) {
-    val ready = state.status == ControlStatus.READY
+private fun HeadphoneDetails(state: ProbeState) {
     val details = state.headphoneStatus
     StudioCard {
         Text(
@@ -431,37 +468,44 @@ private fun HeadphoneDetails(state: ProbeState, openingSony: Boolean, onDsee: (B
         )
         Text(stringResource(R.string.headphone_codec, details.codec?.label ?: "—"))
         Text(stringResource(R.string.headphone_firmware, details.firmware ?: "—"))
+    }
+}
+
+@Composable
+private fun DseeCard(state: ProbeState, openingSony: Boolean, onDsee: (Boolean) -> Unit) {
+    val ready = state.status == ControlStatus.READY
+    val details = state.headphoneStatus
+    if (!ready || details.dseeAuto == null) return
+    StudioCard {
         val auto = details.dseeAuto
         val dseeName = stringResource(R.string.headphone_dsee)
-        if (ready && auto != null) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(dseeName)
-                    val label = when {
-                        !auto -> R.string.dsee_off
-                        details.dseeActive == true -> R.string.dsee_processing
-                        details.dseeActive == false -> R.string.dsee_standby
-                        else -> R.string.dsee_auto
-                    }
-                    Text(
-                        stringResource(label),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(dseeName)
+                val label = when {
+                    !auto -> R.string.dsee_off
+                    details.dseeActive == true -> R.string.dsee_processing
+                    details.dseeActive == false -> R.string.dsee_standby
+                    else -> R.string.dsee_auto
                 }
-                Switch(
-                    checked = auto,
-                    onCheckedChange = onDsee,
-                    enabled = !state.pending && !openingSony,
-                    modifier = Modifier.semantics {
-                        contentDescription = dseeName
-                    }
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Switch(
+                checked = auto,
+                onCheckedChange = onDsee,
+                enabled = !state.pending && !openingSony,
+                modifier = Modifier.semantics {
+                    contentDescription = dseeName
+                }
+            )
         }
     }
 }
