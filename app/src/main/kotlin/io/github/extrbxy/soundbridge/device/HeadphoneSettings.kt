@@ -9,6 +9,13 @@ data class AmbientSettings(
     val sensitivity: AmbientSensitivity
 )
 
+internal fun AmbientSettings.validAsPreset(): Boolean =
+    if (automatic) level in 0..20 else level in 1..20
+
+internal fun AmbientSettings.matchesPreset(preset: AmbientSettings): Boolean =
+    automatic == preset.automatic && voiceFocus == preset.voiceFocus &&
+        if (preset.automatic) sensitivity == preset.sensitivity else level == preset.level
+
 data class EqualizerState(
     val preset: Int,
     val bands: List<Int>,

@@ -26,9 +26,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import io.github.extrbxy.soundbridge.BuildConfig
 import io.github.extrbxy.soundbridge.R
 import io.github.extrbxy.soundbridge.SoundBridgeApplication
+import io.github.extrbxy.soundbridge.adaptive.MotionRuntime
+import io.github.extrbxy.soundbridge.adaptive.PlaceLocations
+import io.github.extrbxy.soundbridge.adaptive.PlaceRuntime
 import io.github.extrbxy.soundbridge.device.DeviceTarget
 import io.github.extrbxy.soundbridge.device.Pause
 import io.github.extrbxy.soundbridge.device.ProbeIssue
@@ -48,6 +52,35 @@ class ProbeActivity : ComponentActivity() {
     private var pairedDevices by mutableStateOf<List<DeviceTarget>?>(null)
     private var requestingTile by mutableStateOf(false)
     private var pendingInstallName: String? = null
+    private var pendingLocationAction: (() -> Unit)? = null
+    private val places: PlaceRuntime by lazy {
+        PlaceRuntime(applicationContext, lifecycleScope, controller, { motion.placeChanged() }) {
+            message(R.string.adaptive_places_location_unavailable)
+        }
+    }
+    private val motion: MotionRuntime by lazy {
+        MotionRuntime(applicationContext, controller) { places.allowsMotion() }
+    }
+    private val requestMotionPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && MotionRuntime.hasPermission(this)) {
+            lifecycleScope.launch { lifecycle.withResumed { motion.configureEnabled(true) } }
+        } else {
+            message(R.string.adaptive_motion_permission)
+        }
+    }
+    private val requestPlacePermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val action = pendingLocationAction
+        pendingLocationAction = null
+        if (action != null && PlaceLocations.hasPrecisePermission(this)) {
+            lifecycleScope.launch { lifecycle.withResumed { action() } }
+        } else {
+            message(R.string.adaptive_places_precise_required)
+        }
+    }
     private val requestInstallAccess = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -119,6 +152,10 @@ class ProbeActivity : ComponentActivity() {
                 onApplyAmbient = controller::setAmbientSettings,
                 onApplyPreset = controller::setEqualizerPreset,
                 onApplyBands = controller::setEqualizerBands,
+                adaptiveSection = {
+                    AdaptivePlacesCard(places, ::withPreciseLocation)
+                    AdaptiveMotionCard(motion, ::setMotionEnabled)
+                },
                 versionSection = { showDetails ->
                     if (BuildConfig.DEBUG) {
                         if (showDetails) VersionLabel()
@@ -152,6 +189,36 @@ class ProbeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         controller.refreshAccess()
+        places.resume()
+        motion.resume()
+    }
+
+    override fun onPause() {
+        motion.pause()
+        places.pause()
+        super.onPause()
+    }
+
+    private fun setMotionEnabled(enabled: Boolean) {
+        if (enabled && !MotionRuntime.hasPermission(this)) {
+            requestMotionPermission.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+        } else {
+            motion.configureEnabled(enabled)
+        }
+    }
+
+    private fun withPreciseLocation(action: () -> Unit) {
+        if (PlaceLocations.hasPrecisePermission(this)) {
+            action()
+        } else if (pendingLocationAction == null) {
+            pendingLocationAction = action
+            requestPlacePermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
     }
 
     override fun onStop() {

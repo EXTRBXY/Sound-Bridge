@@ -40,7 +40,8 @@ enum class StatusQuery(val settingsOnly: Boolean = false) {
     VOICE_ENABLED(true),
     VOICE_VOLUME(true),
     PEERS(true),
-    PAIRING_MODE(true)
+    PAIRING_MODE(true),
+    SAFE_LISTENING(true)
 }
 
 enum class ConnectionPriority { SOUND_QUALITY, STABILITY, LOW_LATENCY }
@@ -59,7 +60,8 @@ data class HeadphoneStatus(
     val connectionPriority: ConnectionPriority? = null,
     val listening: ListeningSettings = ListeningSettings(),
     val canPowerOff: Boolean = false,
-    val pairingMode: Boolean? = null
+    val pairingMode: Boolean? = null,
+    val safeListening: SafeListeningStatus = SafeListeningStatus()
 )
 
 internal fun HeadphoneStatus.canConnectPeer(): Boolean = media.inCall == false &&

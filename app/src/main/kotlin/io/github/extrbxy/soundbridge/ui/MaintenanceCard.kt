@@ -9,7 +9,8 @@ import io.github.extrbxy.soundbridge.R
 
 internal enum class SonyGuide(val url: String) {
     RESTART("https://helpguide.sony.net/mdr/2984/v1/en/contents/TP1001863306.html"),
-    FACTORY_RESET("https://helpguide.sony.net/mdr/2984/v1/en/contents/TP1001863305.html")
+    FACTORY_RESET("https://helpguide.sony.net/mdr/2984/v1/en/contents/TP1001863305.html"),
+    LE_AUDIO("https://helpguide.sony.net/mdr/2984/v1/en/contents/TP1001872731.html")
 }
 
 @Composable

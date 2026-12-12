@@ -128,7 +128,7 @@ internal fun DeviceControlsCard(
 }
 
 @Composable
-private fun SettingSwitch(
+internal fun SettingSwitch(
     @StringRes label: Int,
     checked: Boolean,
     enabled: Boolean,

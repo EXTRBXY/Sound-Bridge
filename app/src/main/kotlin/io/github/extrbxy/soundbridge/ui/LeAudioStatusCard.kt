@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothLeAudio
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,10 +30,14 @@ import io.github.extrbxy.soundbridge.device.DeviceTarget
 import java.io.Closeable
 
 @Composable
-internal fun LeAudioStatusCard(target: DeviceTarget?) {
+internal fun LeAudioStatusCard(
+    target: DeviceTarget?,
+    onOpenBluetooth: () -> Unit,
+    onOpenGuide: (SonyGuide) -> Unit
+) {
     if (target == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current.applicationContext
-    var state by remember(target.address) { mutableStateOf<LeAudioLink?>(null) }
+    var state by remember(target.address) { mutableStateOf<LeAudioObservation?>(null) }
     LifecycleResumeEffect(target.address, context) {
         val monitor = LeAudioMonitor(context, target.address) { state = it }
         monitor.start()
@@ -41,19 +47,46 @@ internal fun LeAudioStatusCard(target: DeviceTarget?) {
         }
     }
     val observed = state ?: return
-    val label = when (observed) {
+    val label = when (observed.link) {
         LeAudioLink.CONNECTED -> R.string.le_audio_connected
         LeAudioLink.CONNECTING -> R.string.le_audio_connecting
         LeAudioLink.NOT_CONFIRMED -> R.string.le_audio_not_confirmed
+        null -> null
     }
     StudioCard {
         Text(
             stringResource(R.string.le_audio_phone_title),
             style = MaterialTheme.typography.titleLarge
         )
-        Text(stringResource(label))
+        when (observed.supported) {
+            true -> Text(stringResource(R.string.le_audio_phone_supported))
+            false -> Text(stringResource(R.string.le_audio_phone_unsupported))
+            null -> Unit
+        }
+        if (label != null) {
+            Text(stringResource(label))
+        } else if (observed.supported == true) {
+            Text(stringResource(R.string.le_audio_profile_unknown))
+        }
+        if (observed.supported == true && observed.link != LeAudioLink.CONNECTED) {
+            Text(
+                stringResource(R.string.le_audio_setup_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = { onOpenGuide(SonyGuide.LE_AUDIO) }) {
+                Text(stringResource(R.string.le_audio_setup_guide))
+            }
+        }
+        if (observed.supported != false) {
+            TextButton(onClick = onOpenBluetooth) {
+                Text(stringResource(R.string.bluetooth_settings))
+            }
+        }
     }
 }
+
+private data class LeAudioObservation(val supported: Boolean?, val link: LeAudioLink?)
 
 private enum class LeAudioLink { CONNECTED, CONNECTING, NOT_CONFIRMED }
 
@@ -61,12 +94,14 @@ private enum class LeAudioLink { CONNECTED, CONNECTING, NOT_CONFIRMED }
 private class LeAudioMonitor(
     private val context: Context,
     private val address: String,
-    private val onState: (LeAudioLink?) -> Unit
+    private val onState: (LeAudioObservation?) -> Unit
 ) : BluetoothProfile.ServiceListener,
     Closeable {
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
     private var profile: BluetoothProfile? = null
     private var serviceAvailable = false
+    private var wasEnabled = false
+    private var proxyRequested = false
     private var registered = false
     private var closed = false
     private val receiver = object : BroadcastReceiver() {
@@ -87,7 +122,7 @@ private class LeAudioMonitor(
             // Bluetooth broadcasts may originate from the platform's privileged Bluetooth app.
             context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
             registered = true
-            if (!adapter.getProfileProxy(context, this, BluetoothProfile.LE_AUDIO)) close()
+            update()
         } catch (_: SecurityException) {
             close()
         }
@@ -107,29 +142,51 @@ private class LeAudioMonitor(
     override fun onServiceDisconnected(profileId: Int) {
         if (profileId == BluetoothProfile.LE_AUDIO) {
             serviceAvailable = false
-            if (!closed) onState(null)
+            update()
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun update() {
         if (closed) return
-        val proxy = profile
-        if (!canRead() || !serviceAvailable || proxy == null || adapter == null) {
+        val bluetooth = adapter
+        if (!canRead() || bluetooth == null) {
             onState(null)
             return
         }
         val state = try {
-            if (!adapter.isEnabled) {
+            if (!bluetooth.isEnabled) {
+                wasEnabled = false
                 null
             } else {
-                when (proxy.getConnectionState(adapter.getRemoteDevice(address))) {
-                    BluetoothProfile.STATE_CONNECTED -> LeAudioLink.CONNECTED
+                val justEnabled = !wasEnabled
+                wasEnabled = true
+                val support = when (bluetooth.isLeAudioSupported) {
+                    BluetoothStatusCodes.FEATURE_SUPPORTED -> true
+                    BluetoothStatusCodes.FEATURE_NOT_SUPPORTED -> false
+                    else -> null
+                }
+                if (justEnabled && !proxyRequested && support != false) {
+                    proxyRequested =
+                        bluetooth.getProfileProxy(context, this, BluetoothProfile.LE_AUDIO)
+                }
+                val connection = profile?.takeIf { serviceAvailable && support != false }?.let {
+                    when (it.getConnectionState(bluetooth.getRemoteDevice(address))) {
+                        BluetoothProfile.STATE_CONNECTED -> LeAudioLink.CONNECTED
 
-                    BluetoothProfile.STATE_CONNECTING -> LeAudioLink.CONNECTING
+                        BluetoothProfile.STATE_CONNECTING -> LeAudioLink.CONNECTING
 
-                    // A separately paired LE identity may not match the saved Classic address.
-                    else -> LeAudioLink.NOT_CONFIRMED
+                        // A separately paired LE identity may not match the saved Classic address.
+                        else -> LeAudioLink.NOT_CONFIRMED
+                    }
+                }
+                if (support == null && connection == null) {
+                    null
+                } else {
+                    LeAudioObservation(
+                        supported = support ?: true.takeIf { connection == LeAudioLink.CONNECTED },
+                        link = connection
+                    )
                 }
             }
         } catch (_: SecurityException) {

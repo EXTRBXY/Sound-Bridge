@@ -69,6 +69,7 @@ class ProbeController(
     private var pressureSurface: Any? = null
     private var pressureGeneration = 0L
     private val sessionLease = Mutex()
+    private var lastManualMode: TimeMark? = null
 
     fun select(target: DeviceTarget) {
         stopSession()
@@ -183,11 +184,42 @@ class ProbeController(
     }
 
     fun changeMode(target: AmbientMode? = null) {
+        lastManualMode = TimeSource.Monotonic.markNow()
         refreshAccess()
         val current = state.value
         if (current.selection.pause != Pause.NONE || current.pending) return
         enqueue(Command.Mode(target, TimeSource.Monotonic.markNow()))
     }
+
+    internal fun requestAdaptiveMode(
+        mode: AmbientMode,
+        transparency: AmbientSettings? = null,
+        canStillApply: () -> Boolean
+    ) {
+        val current = state.value
+        if (active == null || current.status != ControlStatus.READY || current.pending ||
+            current.mode == null ||
+            (
+                current.mode == mode &&
+                    (
+                        transparency == null ||
+                            current.ambientSettings?.matchesPreset(transparency) == true
+                        )
+                ) ||
+            (
+                transparency != null &&
+                    (mode != AmbientMode.AMBIENT_SOUND || !transparency.validAsPreset())
+                ) ||
+            !adaptiveModeAllowed() ||
+            !canStillApply()
+        ) {
+            return
+        }
+        enqueue(Command.Mode(mode, TimeSource.Monotonic.markNow(), canStillApply, transparency))
+    }
+
+    private fun adaptiveModeAllowed(): Boolean = state.value.headphoneStatus.media.inCall != true &&
+        lastManualMode?.elapsedNow()?.inWholeMilliseconds?.let { it >= 15_000 } != false
 
     fun loadSettings() = enqueue(Command.LoadSettings)
 
@@ -306,7 +338,7 @@ class ProbeController(
         if (current.selection.pause != Pause.NONE || current.pending) return
         val connection = active
         if (connection == null) {
-            startSession(command)
+            if (command !is Command.Mode || command.autoGuard == null) startSession(command)
         } else {
             _state.value = pendingState(current, command)
             if (connection.requests.trySend(command).isFailure) _state.value = current
@@ -465,7 +497,9 @@ class ProbeController(
             if (active === connection) {
                 // A missing telemetry ACK leaves the sequence uncertain. A waiting command
                 // has not reached the wire; retry only that command on a fresh socket.
-                waiting = connection.requests.tryReceive().getOrNull()
+                waiting = connection.requests.tryReceive().getOrNull()?.takeUnless {
+                    it is Command.Mode && it.autoGuard != null
+                }
                 recover = waiting != null || visibleSurfaces.isNotEmpty()
                 _state.value = ProbeState(state.value.selection)
             }
@@ -576,15 +610,39 @@ class ProbeController(
         session: DeviceSession,
         request: Command.Mode
     ) {
+        val guard = request.autoGuard
+        if (guard != null && (!guard() || !adaptiveModeAllowed() || active !== connection)) {
+            if (active === connection) {
+                _state.value = state.value.copy(pending = false)
+                releaseIfIdle()
+            }
+            return
+        }
         val target = request.target ?: (state.value.mode ?: session.readMode()).next()
-        val actual = session.setMode(target)
+        val preset = request.transparency
+        val actual = if (preset == null) {
+            session.setMode(target)
+        } else {
+            session.applyTransparencyPreset(preset) {
+                active === connection && guard?.invoke() == true && adaptiveModeAllowed()
+            }
+        }
         if (active !== connection) return
-        _state.value = state.value.copy(
-            mode = actual,
-            ambientSettings = session.ambientSettings,
+        val confirmed = actual == target &&
+            (preset == null || session.ambientSettings?.matchesPreset(preset) == true)
+        val previous = state.value
+        _state.value = previous.copy(
+            mode = actual ?: previous.mode,
+            ambientSettings = if (actual ==
+                null
+            ) {
+                previous.ambientSettings
+            } else {
+                session.ambientSettings
+            },
             pending = false,
-            issue = if (actual == target) null else ProbeIssue.MODE_REJECTED,
-            lastSwitchMillis = request.started.elapsedNow().inWholeMilliseconds
+            issue = if (actual != null && !confirmed) ProbeIssue.MODE_REJECTED else null,
+            lastSwitchMillis = actual?.let { request.started.elapsedNow().inWholeMilliseconds }
         )
         releaseIfIdle()
     }
@@ -758,7 +816,12 @@ class ProbeController(
     }
 
     private sealed interface Command {
-        data class Mode(val target: AmbientMode?, val started: TimeMark) : Command
+        data class Mode(
+            val target: AmbientMode?,
+            val started: TimeMark,
+            val autoGuard: (() -> Boolean)? = null,
+            val transparency: AmbientSettings? = null
+        ) : Command
 
         data object LoadSettings : Command
 

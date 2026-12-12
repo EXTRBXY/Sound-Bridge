@@ -101,6 +101,7 @@ internal fun SoundBridgeScreen(
     onApplyAmbient: (AmbientSettings, AmbientSettings) -> Unit,
     onApplyPreset: (Int) -> Unit,
     onApplyBands: (Int, List<Int>) -> Unit,
+    adaptiveSection: @Composable () -> Unit,
     versionSection: @Composable (showDetails: Boolean) -> Unit
 ) {
     var page by rememberSaveable { mutableStateOf(StudioPage.HOME) }
@@ -177,6 +178,11 @@ internal fun SoundBridgeScreen(
                             HeadphoneDetails(state, openingSony, onDsee)
                             ListeningCard(state, openingSony, onListening)
                             SpatialAudioCard(onOpenSoundSettings, onOpenBluetooth)
+                            SafeListeningCard(
+                                state.headphoneStatus.safeListening.takeIf {
+                                    state.status == ControlStatus.READY
+                                }
+                            )
                             DeviceControlsCard(state, openingSony, onControlChanged)
                             MediaAndConnectionCards(
                                 state,
@@ -187,10 +193,15 @@ internal fun SoundBridgeScreen(
                                 onPlaybackSource,
                                 onConnectPeer
                             )
-                            LeAudioStatusCard(state.selection.target)
+                            LeAudioStatusCard(
+                                state.selection.target,
+                                onOpenBluetooth,
+                                onOpenSonyGuide
+                            )
                             PairingCard(state, openingSony, onPairingMode, onOpenBluetooth)
                             PowerOffButton(state, openingSony, onPowerOff)
                             SettingsFeedback(state)
+                            adaptiveSection()
                             TileCard(
                                 R.string.cycle_tile_title,
                                 R.string.cycle_tile_description,

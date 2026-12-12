@@ -29,6 +29,11 @@ interface DeviceSession : Closeable {
 
     val ambientSettings: AmbientSettings? get() = null
 
+    suspend fun applyTransparencyPreset(
+        preset: AmbientSettings,
+        onWriteAllowed: () -> Boolean
+    ): AmbientMode? = null
+
     suspend fun setAmbientSettings(
         expected: AmbientSettings,
         desired: AmbientSettings

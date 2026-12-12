@@ -1,6 +1,8 @@
 package io.github.extrbxy.soundbridge.sony
 
 import io.github.extrbxy.soundbridge.device.AmbientMode
+import io.github.extrbxy.soundbridge.device.AmbientSensitivity
+import io.github.extrbxy.soundbridge.device.AmbientSettings
 import io.github.extrbxy.soundbridge.device.AudioCodec
 import io.github.extrbxy.soundbridge.device.BgmRoom
 import io.github.extrbxy.soundbridge.device.ButtonCycle
@@ -48,6 +50,38 @@ class Xm6SessionTest {
         assertArrayEquals(byteArrayOf(0x68, 0x19, 1, 1, 1, 1, 12, 1, 2), headset.sentSet)
         assertEquals(2, headset.modeReads)
         assertEquals(5, headset.acknowledgedReplies)
+    }
+
+    @Test
+    fun `place transparency sends one packet and confirms active fields`() = runTest {
+        val headset = ScriptedHeadset()
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        val manual = AmbientSettings(7, false, false, AmbientSensitivity.HIGH)
+        assertEquals(null, session.applyTransparencyPreset(manual) { false })
+        assertTrue(headset.ambientWrites.isEmpty())
+
+        assertEquals(AmbientMode.NOISE_CANCELLING, session.applyTransparencyPreset(manual) { true })
+        assertEquals(1, headset.ambientWrites.size)
+        assertArrayEquals(byteArrayOf(0x68, 0x19, 1, 1, 1, 0, 7, 0, 2), headset.sentSet)
+        assertEquals(
+            AmbientSettings(12, true, true, AmbientSensitivity.LOW),
+            session.ambientSettings
+        )
+
+        headset.applyAmbientPreset = true
+        assertEquals(AmbientMode.AMBIENT_SOUND, session.applyTransparencyPreset(manual) { true })
+        assertEquals(2, headset.ambientWrites.size)
+        assertEquals(manual.copy(sensitivity = AmbientSensitivity.LOW), session.ambientSettings)
+        assertEquals(AmbientMode.AMBIENT_SOUND, session.applyTransparencyPreset(manual) { true })
+        assertEquals(2, headset.ambientWrites.size)
+
+        val automatic = AmbientSettings(19, true, true, AmbientSensitivity.HIGH)
+        assertEquals(AmbientMode.AMBIENT_SOUND, session.applyTransparencyPreset(automatic) { true })
+        assertEquals(3, headset.ambientWrites.size)
+        assertArrayEquals(byteArrayOf(0x68, 0x19, 1, 1, 1, 1, 7, 1, 1), headset.sentSet)
+        assertEquals(automatic.copy(level = 7), session.ambientSettings)
     }
 
     @Test
@@ -545,6 +579,43 @@ class Xm6SessionTest {
         }
 
     @Test
+    fun `safe listening availability never counts as confirmed recording state`() = runTest {
+        val headset = ScriptedHeadset(supportsTable2 = true)
+        val session = Xm6Session(headset)
+        backgroundScope.launch { session.monitor {} }
+        session.synchronize()
+        session.readStatus(StatusQuery.SAFE_LISTENING)
+        assertTrue(headset.table2Requests.isEmpty())
+        session.readStatus(StatusQuery.VOICE_PROFILE)
+        session.readStatus(StatusQuery.SAFE_LISTENING)
+        assertEquals(true, session.statusUpdates.value.safeListening.available)
+        assertEquals(null, session.statusUpdates.value.safeListening.mode)
+
+        headset.notifyStatus(byteArrayOf(0x59, 0, 0, 1), table = 0x0e)
+        runCurrent()
+        assertEquals(null, session.statusUpdates.value.safeListening.mode)
+        headset.notifyStatus(byteArrayOf(0x59, 2, 0, 0x7f), table = 0x0e)
+        runCurrent()
+        assertEquals(null, session.statusUpdates.value.safeListening.mode)
+        headset.notifyStatus(byteArrayOf(0x59, 2, 0, 1))
+        runCurrent()
+        assertEquals(null, session.statusUpdates.value.safeListening.mode)
+        headset.notifyStatus(byteArrayOf(0x59, 2, 0, 1), table = 0x0e)
+        runCurrent()
+        val actual = requireNotNull(session.statusUpdates.value.safeListening.mode)
+        assertEquals(true, actual.recordingEnabled)
+        assertEquals(false, actual.previewEnabled)
+
+        session.readStatus(StatusQuery.SAFE_LISTENING)
+        assertEquals(actual, session.statusUpdates.value.safeListening.mode)
+        headset.safeListeningAvailability = 1
+        session.readStatus(StatusQuery.SAFE_LISTENING)
+        assertEquals(false, session.statusUpdates.value.safeListening.available)
+        assertEquals(null, session.statusUpdates.value.safeListening.mode)
+        assertEquals(listOf(0x06, 0x56, 0x56, 0x56), headset.table2Requests.map { it.first() })
+    }
+
+    @Test
     fun `connecting a saved peer is one Classic request with device readback`() = runTest {
         val headset = ScriptedHeadset(
             supportsTable2 = true,
@@ -678,6 +749,9 @@ class Xm6SessionTest {
         private var replySequence = 0
         var sentSet: ByteArray? = null
         var modeReads = 0
+        var applyAmbientPreset = false
+        val ambientWrites = mutableListOf<ByteArray>()
+        private var ambient = byteArrayOf(NC_ASM_RET.toByte(), 0x19, 1, 1, 0, 1, 12, 1, 2)
         var acknowledgedReplies = 0
         var ignoreModeRead = false
         var ignoreEqualizerCapability = false
@@ -715,6 +789,7 @@ class Xm6SessionTest {
         private var room: Byte = 1
         private var cinema: Byte = 1
         var pressureLevel = 73
+        var safeListeningAvailability: Byte = 0
         var ignorePressureReply = false
         val table2Requests = mutableListOf<List<Int>>()
         private var eq = byteArrayOf(0x57, 4, 0, 10) + ByteArray(10) { 6 }
@@ -794,6 +869,11 @@ class Xm6SessionTest {
                     }
 
                     0x50 -> reply(byteArrayOf(0x51, 2, 1, 0, 0, 0, 1, 5, 1), table = 0x0e)
+
+                    0x56 -> reply(
+                        byteArrayOf(0x57, 2, safeListeningAvailability),
+                        table = 0x0e
+                    )
 
                     0x5a -> if (!ignorePressureReply) {
                         reply(byteArrayOf(0x5b, 2, 100, 0))
@@ -904,9 +984,7 @@ class Xm6SessionTest {
                     }
                     modeReads++
                     if (!ignoreModeRead) {
-                        reply(
-                            byteArrayOf(NC_ASM_RET.toByte(), 0x19, 1, 1, 0, 1, 12, 1, 2)
-                        )
+                        reply(ambient)
                     }
                 }
 
@@ -932,6 +1010,10 @@ class Xm6SessionTest {
                         recordControl(frame.payload) { buttonCycle = frame.payload[2] }
                     } else {
                         sentSet = frame.payload
+                        ambientWrites += frame.payload
+                        if (applyAmbientPreset) {
+                            ambient = frame.payload.copyOf().apply { this[0] = NC_ASM_RET.toByte() }
+                        }
                     }
                 }
 

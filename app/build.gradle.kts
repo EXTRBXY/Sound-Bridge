@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.extrbxy.soundbridge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.3.0"
+        versionCode = 13
+        versionName = "0.4.0"
     }
 
     if (releaseStoreFile != null) {
@@ -69,6 +69,12 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.coroutines.android)
     implementation(libs.lifecycle.runtime.compose)
+    implementation("com.google.android.gms:play-services-location:21.4.0")
+    constraints {
+        implementation("androidx.fragment:fragment:1.9.1") {
+            because("Play Services brings Fragment 1.1.0, incompatible with Activity Result APIs")
+        }
+    }
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }

@@ -3,6 +3,7 @@ package io.github.extrbxy.soundbridge.sony
 import io.github.extrbxy.soundbridge.device.AmbientMode
 import io.github.extrbxy.soundbridge.device.AmbientSensitivity
 import io.github.extrbxy.soundbridge.device.AmbientSettings
+import io.github.extrbxy.soundbridge.device.validAsPreset
 
 internal const val NC_ASM_GET = 0x66
 internal const val NC_ASM_RET = 0x67
@@ -57,6 +58,19 @@ internal class NcAsm private constructor(private val payload: ByteArray) {
             if (levelChanged) this[6] = desired.level.toByte()
             if (desired.automatic != expected.automatic) this[7] = if (auto) 1 else 0
             if (sensitivityChanged) this[8] = desired.sensitivity.ordinal.toByte()
+        }
+    }
+
+    fun writeTransparencyPreset(preset: AmbientSettings): ByteArray? {
+        if (settings == null || !preset.validAsPreset()) return null
+        return writeMode(AmbientMode.AMBIENT_SOUND).apply {
+            this[5] = if (preset.voiceFocus) 1 else 0
+            this[7] = if (preset.automatic) 1 else 0
+            if (preset.automatic) {
+                this[8] = preset.sensitivity.ordinal.toByte()
+            } else {
+                this[6] = preset.level.toByte()
+            }
         }
     }
 

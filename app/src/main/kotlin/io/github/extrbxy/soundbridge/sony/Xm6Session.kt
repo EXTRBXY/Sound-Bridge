@@ -17,6 +17,7 @@ import io.github.extrbxy.soundbridge.device.ListeningChange
 import io.github.extrbxy.soundbridge.device.ListeningMode
 import io.github.extrbxy.soundbridge.device.ListeningSettings
 import io.github.extrbxy.soundbridge.device.MediaAction
+import io.github.extrbxy.soundbridge.device.SafeListeningStatus
 import io.github.extrbxy.soundbridge.device.SettingsIssue
 import io.github.extrbxy.soundbridge.device.SoundPressure
 import io.github.extrbxy.soundbridge.device.StatusQuery
@@ -27,6 +28,7 @@ import io.github.extrbxy.soundbridge.device.canStartClassicPairing
 import io.github.extrbxy.soundbridge.device.clear
 import io.github.extrbxy.soundbridge.device.isAvailable
 import io.github.extrbxy.soundbridge.device.matches
+import io.github.extrbxy.soundbridge.device.matchesPreset
 import io.github.extrbxy.soundbridge.transport.ByteTransport
 import java.io.EOFException
 import java.io.IOException
@@ -131,18 +133,34 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         return readSettledMode().mode
     }
 
+    override suspend fun applyTransparencyPreset(
+        preset: AmbientSettings,
+        onWriteAllowed: () -> Boolean
+    ): AmbientMode? {
+        check(initialized)
+        val before = readSettledMode()
+        val payload = before.writeTransparencyPreset(preset) ?: return before.mode
+        if (!onWriteAllowed()) return null
+        if (before.mode != AmbientMode.AMBIENT_SOUND ||
+            before.settings?.matchesPreset(preset) != true
+        ) {
+            exchange(payload, responseCommand = null)
+            return readSettledMode().mode
+        }
+        return before.mode
+    }
+
     override suspend fun readSoundPressure(): SoundPressure {
         check(initialized)
         if (!supportsTable2) return SoundPressure.Unavailable.UNSUPPORTED
         if (!pressureProfileChecked) {
-            val support = exchange(
+            exchange(
                 byteArrayOf(Xm6SoundPressure.GET_SUPPORT.toByte(), 0),
                 Xm6SoundPressure.RET_SUPPORT,
                 optionalReply = true,
                 table = TABLE_2
-            ) ?: return SoundPressure.Unavailable.NO_READING
-            pressureInquiry = Xm6SoundPressure.inquiry(support)
-            pressureProfileChecked = true
+            )
+            if (!pressureProfileChecked) return SoundPressure.Unavailable.NO_READING
         }
         val inquiry = pressureInquiry ?: return SoundPressure.Unavailable.UNSUPPORTED
         if (pressureInterval == null) {
@@ -213,6 +231,16 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
             StatusQuery.PEERS -> readPeers()
 
             StatusQuery.PAIRING_MODE -> readPairingMode()
+
+            StatusQuery.SAFE_LISTENING -> {
+                val inquiry = pressureInquiry ?: return
+                exchange(
+                    byteArrayOf(Xm6SafeListening.GET_AVAILABILITY.toByte(), inquiry.toByte()),
+                    Xm6SafeListening.RET_AVAILABILITY,
+                    optionalReply = true,
+                    table = TABLE_2
+                )
+            }
 
             StatusQuery.BGM_MODE, StatusQuery.CINEMA_MODE -> {
                 val inquiry = if (query == StatusQuery.BGM_MODE) {
@@ -705,7 +733,13 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
             if (frame.type == TABLE_2 &&
                 (matchedResponse || command in tableTwoStatusEvents)
             ) {
-                bindPeerCapabilities(frame.payload)
+                val previousInquiry = pressureInquiry
+                bindTableTwoCapabilities(frame.payload)
+                val safeListening = if (previousInquiry == pressureInquiry) {
+                    currentStatus.safeListening
+                } else {
+                    SafeListeningStatus()
+                }
                 val list = peers.parse(frame.payload)
                 val refreshed = controls.update(
                     currentStatus.controls,
@@ -715,7 +749,10 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
                 status.value = currentStatus.copy(
                     controls = refreshed,
                     peers = list ?: currentStatus.peers,
-                    pairingMode = peers.pairingStatus(frame.payload) ?: currentStatus.pairingMode
+                    pairingMode = peers.pairingStatus(frame.payload) ?: currentStatus.pairingMode,
+                    safeListening = pressureInquiry?.let { inquiry ->
+                        Xm6SafeListening.update(safeListening, frame.payload, inquiry)
+                    } ?: safeListening
                 )
             }
         }
@@ -732,11 +769,15 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         }
     }
 
-    private fun bindPeerCapabilities(payload: ByteArray) {
+    private fun bindTableTwoCapabilities(payload: ByteArray) {
         if (payload.size >= 3 && payload[0].unsigned() == 0x07 &&
             payload[1].unsigned() == 0 && payload.size == 3 + 2 * payload[2].unsigned()
         ) {
             peers.bind((3 until payload.size step 2).map { payload[it].unsigned() }.toSet())
+            val inquiry = Xm6SoundPressure.inquiry(payload)
+            if (inquiry != pressureInquiry) pressureInterval = null
+            pressureInquiry = inquiry
+            pressureProfileChecked = true
         }
     }
 
@@ -786,7 +827,8 @@ internal class Xm6Session(private val transport: ByteTransport) : DeviceSession 
         private const val ACK = 0x01
         private const val TABLE_1 = 0x0c
         private const val TABLE_2 = 0x0e
-        private val tableTwoStatusEvents = setOf(0x49, Xm6Peers.EVENT, Xm6Peers.EVENT_PAIRING)
+        private val tableTwoStatusEvents =
+            setOf(0x49, Xm6Peers.EVENT, Xm6Peers.EVENT_PAIRING, Xm6SafeListening.EVENT_MODE)
         private val generalProfiles = listOf(
             StatusQuery.GENERAL_1_PROFILE,
             StatusQuery.GENERAL_2_PROFILE,

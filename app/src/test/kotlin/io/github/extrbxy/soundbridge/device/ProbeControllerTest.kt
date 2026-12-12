@@ -18,6 +18,57 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProbeControllerTest {
     @Test
+    fun `adaptive mode does not start a socket or survive loss of foreground eligibility`() =
+        runTest {
+            val session = FakeSession()
+            var opened = 0
+            val controller = ProbeController(backgroundScope, selection, {}, { null }) {
+                opened++
+                session
+            }
+            controller.requestAdaptiveMode(AmbientMode.OFF) { true }
+            runCurrent()
+            assertEquals(0, opened)
+
+            controller.setSurfaceVisible(screen, true)
+            runCurrent()
+            var foreground = true
+            controller.requestAdaptiveMode(AmbientMode.OFF) { foreground }
+            foreground = false
+            runCurrent()
+            assertTrue(session.targets.isEmpty())
+            assertFalse(controller.state.value.pending)
+
+            foreground = true
+            controller.requestAdaptiveMode(AmbientMode.OFF) { foreground }
+            runCurrent()
+            assertEquals(listOf(AmbientMode.OFF), session.targets)
+            assertEquals(AmbientMode.AMBIENT_SOUND, controller.state.value.mode)
+            session.result.complete(AmbientMode.OFF)
+            runCurrent()
+            assertEquals(AmbientMode.OFF, controller.state.value.mode)
+        }
+
+    @Test
+    fun `waiting automatic mode is discarded after telemetry resets the connection`() = runTest {
+        val first = FakeSession().apply { timedOutQuery = StatusQuery.BATTERY }
+        val fresh = FakeSession()
+        val sessions = listOf(first, fresh).iterator()
+        val controller =
+            ProbeController(backgroundScope, selection, {}, { null }) { sessions.next() }
+        controller.setSurfaceVisible(screen, true, showHeadphoneStatus = true)
+        runCurrent()
+        controller.requestAdaptiveMode(AmbientMode.OFF) { true }
+        assertTrue(controller.state.value.pending)
+        advanceTimeBy(101)
+        runCurrent()
+        assertTrue(first.closed)
+        assertTrue(first.targets.isEmpty())
+        assertTrue(fresh.targets.isEmpty())
+        assertFalse(controller.state.value.pending)
+    }
+
+    @Test
     fun `cold tile click reads headset first and drops queued repeat taps`() = runTest {
         val session = FakeSession()
         val controller = ProbeController(backgroundScope, selection, {}, { null }) { session }
